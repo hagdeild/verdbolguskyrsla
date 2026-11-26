@@ -88,7 +88,22 @@ si_library_xlsx <- function(key) {
 # URL.createObjectURL er "krækt" til að grípa Blob-ið og ýtt á "Excel".
 # Tekið úr Vidaringa/macro_iceland (R/ingest/sedlabanki.R), þar sem þetta
 # keyrir mánaðarlega.
-si_gagnabanki_xlsx <- function(slug, report = NULL) {
+#
+# Headless Chrome er stopult (stundum kemur "timed out waiting for event
+# Page.loadEventFired" þótt síðan sé í lagi), svo reynt er allt að `tries`
+# sinnum, með nýrri vafralotu í hvert sinn.
+si_gagnabanki_xlsx <- function(slug, report = NULL, tries = 3) {
+  for (i in seq_len(tries)) {
+    out <- tryCatch(si_gagnabanki_xlsx_once(slug, report), error = function(e) e)
+    if (!inherits(out, "error")) return(out)
+    message("gagnabanki.is '", slug, "' tilraun ", i, "/", tries, " mistókst: ",
+            conditionMessage(out))
+    if (i < tries) Sys.sleep(5)
+  }
+  stop(out)
+}
+
+si_gagnabanki_xlsx_once <- function(slug, report = NULL) {
   url <- paste0(
     "https://gagnabanki.is/report/", slug, "?from=1990-01-01&to=", today(),
     if (!is.null(report)) paste0("&page=", report) else ""
@@ -100,8 +115,15 @@ si_gagnabanki_xlsx <- function(slug, report = NULL) {
   # Smellur á "Excel" vistar líka afrit í niðurhalsmöppu stýrikerfisins - því
   # er hafnað hér, Blob-ið er gripið beint.
   try(b$Browser$setDownloadBehavior(behavior = "deny"), silent = TRUE)
-  b$Page$navigate(url)
-  b$Page$loadEventFired(wait_ = TRUE)
+  # Hlustað á load-atburðinn ÁÐUR en farið er á síðuna - annars getur hann
+  # komið áður en byrjað er að bíða og biðin rennur út. Þótt hann náist ekki er
+  # haldið áfram: smellilykkjan að neðan bíður hvort eð er eftir gögnunum.
+  loaded <- b$Page$loadEventFired(wait_ = FALSE)
+  b$Page$navigate(url, wait_ = FALSE)
+  tryCatch(b$wait_for(loaded), error = function(e) {
+    message("gagnabanki.is '", slug, "': load-atburður kom ekki (", conditionMessage(e),
+            ") - held áfram")
+  })
 
   b$Runtime$evaluate(paste0(
     "window.__capturedBlob=null;(function(){var o=URL.createObjectURL;",
