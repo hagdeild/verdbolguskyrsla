@@ -113,7 +113,8 @@ Every data source, where it lives, and whether it's automated or manual.
 | **Eurostat** | HICP (harmonised inflation) for IS, DK, NO, FI, SE, Euro area | JSON API (`prc_hicp_minr`), built by hand with `httr2` | Eurostat |
 | **Seðlabanki Íslands** (Central Bank) | EUR, USD, and trade-weighted exchange rates | XML time-series feed (`sedlabanki.is/xmltimeseries`) | Central Bank of Iceland |
 | **cbrates.com** | Central-bank policy rates by country | Static HTML scrape | cbrates.com (third-party) |
-| **Trading Economics** | CPI inflation and 10-year bond yields by country | **Headless-Chrome scrape** (`chromote`) — fragile | tradingeconomics.com (third-party) |
+| **BIS** | CPI inflation by country (international comparison) | SDMX REST API (`WS_LONG_CPI`) | Bank for International Settlements |
+| **OECD** | 10-year government bond yields by country | SDMX REST API (`DF_FINMARK`, `IRLT`) | OECD |
 
 Frequency: the scripts run **daily**, but the underlying series are mostly **monthly** (CPI is
 published by Hagstofa once a month, typically late in the month).
@@ -225,8 +226,8 @@ image. **If `index.qmd` ever uses a package not in that list, the CI render fail
 | `GITHUB_TOKEN` | `build-image.yml` (push to GHCR) | Auto-provided by GitHub. |
 | `FRED_API_KEY` | set in `publish.yml` | **No — red herring.** `fredr` is loaded but never called anywhere. No FRED key is actually required. See [gotchas §8](docs/gotchas.md#8-the-fred_api_key-red-herring). |
 
-No other API keys: Hagstofa, Eurostat, the Central Bank feed, cbrates, and Trading Economics are
-all accessed unauthenticated.
+No other API keys: Hagstofa, Eurostat, the Central Bank feed, cbrates, BIS and OECD are all
+accessed unauthenticated.
 
 ### Scheduled jobs
 
@@ -249,14 +250,14 @@ The highlights:
 - **Scraping happens on the VM, not in CI.** When the public dashboard is wrong, the fault is
   almost always the VM's 09:01/16:00 run. **There is no alerting** — watch the git log for the
   daily "Auto update data" commit.
+- **The scripts never stop on a data error** (see [R/villuvarnir.R](R/villuvarnir.R)): failed
+  downloads use a cached copy and failed tables are kept from the previous run. So a finished run
+  doesn't mean fresh data — read the `KEYRSLA:` summary at the end of the `.log` files.
 - **Hardcoded absolute paths** in `data_preparation.R`, `althjodleg_data.R`, and `schedule.R` must
   be changed on a new machine.
 - **The manual workbook reads are position-sensitive:** dates are *generated* from hardcoded start
   dates and rows are selected by `slice(<row numbers>)`. **Append new months at the bottom; never
   reorder or leave gaps**, or charts silently shift.
-- **Trading Economics scraping is the most fragile piece** (headless Chrome + anti-bot evasion +
-  layout assumptions). It has a latent bug where unmapped countries default to `"Noregur"`. Debug
-  dumps are written to `data/debug_te_*.html`.
 - **Calendar landmines:** the forecast anchor months (`"2026-08-01"`), a temporary VAT adjustment
   gated on `month == April`, and hardcoded prose/dates in `index.qmd` (oil price "15. apríl 2026",
   August-2026 labels, school-meals shading, y-axis caps at 11%) **go stale silently** and need

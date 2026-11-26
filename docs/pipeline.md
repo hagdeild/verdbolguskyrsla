@@ -22,7 +22,7 @@ what the VM committed.
   │  STAGE 1 — the VM (Windows Task Scheduler)                        │
   │                                                                   │
   │  16:00  R/althjodleg_data.R                                       │
-  │           scrape cbrates.com + Trading Economics (headless Chrome)│
+  │           cbrates.com + Nationalbanken + BIS + OECD + Seðlabanki  │
   │           → writes data/altjodlegar.csv                           │
   │                                                                   │
   │  09:01  R/data_preparation.R                                      │
@@ -103,7 +103,6 @@ verdbolguskyrsla/
 │   │                          #   forecast section inside data_preparation.R. Not run.
 │   ├── neuralforecast.R       # EXPERIMENTAL. Python/reticulate deep-learning forecaster
 │   ├── neuralforecast_setup.R #   (NHITS/NBEATSx via a conda env). NOT in the pipeline. See §7.
-│   ├── scrape_trading_econoimcs.R  # Scratch/throwaway chromote scraping snippet (sic: typo in name).
 │   │
 │   └── tilfallandi/           # "Ad hoc" — dated one-off analyses (oil shocks, VAT, carbon tax).
 │                              #   Each reads data/spar.rds + bespoke CSVs. Not scheduled. See §8.
@@ -116,8 +115,6 @@ verdbolguskyrsla/
 │   ├── lond.csv               # Country ISO-3 / Icelandic-name lookup (static reference).
 │   ├── final_data.rds         # OUTPUT of data_preparation.R. ~30 tables the dashboard reads.
 │   ├── spar.rds               # OUTPUT of data_preparation.R. Forecast tables.
-│   ├── debug_te_inflation.html# Debug dump written every run by althjodleg_data.R (overwritten).
-│   ├── debug_te_bonds.html    # Debug dump written every run by althjodleg_data.R (overwritten).
 │   ├── timeseries_byday_*.csv # Legacy daily series (not read by the live pipeline).
 │   └── greiningar/            # Inputs for the "Greiningar" analysis page + tilfallandi scripts.
 │       ├── oliuverd.csv                 # Oil price history (used by index.qmd).
@@ -216,39 +213,34 @@ The **live** forecast that appears on the dashboard is the inline THIEF/ARIMA mo
 
 ---
 
-## 5. `R/althjodleg_data.R` — international comparison scraper
+## 5. `R/althjodleg_data.R` — international comparison
 
 Runs at 16:00 so its output is fresh when the 09:01 job reads it.
 
-**Packages:** `tidyverse`, `rvest`, `chromote` (plus `httr::` and `janitor::` via `::`).
+**Packages:** `tidyverse`, `rvest`, `httr2` (plus `R/villuvarnir.R` and `R/sedlabanki_data.R`).
 
 ### What it does, in order
 
+The 11 economies and their code in each source are listed in one table (`lond_tbl`) at the top.
+
 1. **Policy rates** — scrapes `https://www.cbrates.com/` (static `rvest` read; takes the 3rd
-   table) for central-bank key rates across many countries; converts to decimals and takes the
-   midpoint of any quoted range.
-2. **Denmark's policy rate** — fetched separately from Nationalbanken's XML feed (with an
-   HTML-scrape fallback) and appended.
-3. **CPI inflation by country** — scrapes Trading Economics
-   (`https://tradingeconomics.com/country-list/inflation-rate-`) using **headless Chrome** via
-   `chromote`, filtered to a hardcoded 11-country list.
-4. **10-year government bond yields** — scrapes `https://tradingeconomics.com/bonds`, reusing the
-   same Chrome session.
-5. **Combine & compute** — joins policy rate + inflation + 10y yield, drops incomplete rows, and
-   computes the **real policy rate** via the Fisher relation `(1 + rate)/(1 + cpi) − 1`.
-6. **Translate to Icelandic** country names and **write `data/altjodlegar.csv`**.
+   table), takes the midpoint of any quoted range; Denmark from Nationalbanken's XML feed.
+2. **CPI inflation** — BIS `WS_LONG_CPI`, y/y %, latest non-missing month per country
+   (euro area = `XM`).
+3. **10-year yields** — OECD `DF_FINMARK` `IRLT`, monthly average (euro area = Germany).
+   Iceland from Seðlabanki XML series 30103, averaged over the same month.
+4. **Combine & compute** — fills any missing value from the previous CSV, then computes the
+   **real policy rate** via the Fisher relation `(1 + rate)/(1 + cpi) − 1` and writes
+   `data/altjodlegar.csv`.
+
+Until November 2026 steps 2–3 scraped Trading Economics with headless Chrome; TE began blocking
+it (HTTP 403). See [gotchas.md §3](gotchas.md#3-international-comparison-ralthjodleg_datar).
 
 ### Outputs
 
 | File | Contents |
 |------|----------|
 | `data/altjodlegar.csv` | One row per country: `country`, `rate_numeric` (policy rate), `cpi_yoy`, `real_policy_rate`, `yield_10y` |
-| `data/debug_te_inflation.html` | Debug dump of the rendered TE inflation page, written every run |
-| `data/debug_te_bonds.html` | Debug dump of the rendered TE bonds page, written every run |
-
-This is the most fragile script in the project (browser automation + layout-dependent
-scraping + anti-bot evasion). See [gotchas.md](gotchas.md) for the specific failure modes,
-including the `TRUE ~ "Noregur"` catch-all bug.
 
 ---
 
@@ -312,8 +304,6 @@ None of the following is part of the daily pipeline. They are kept for reference
   forecaster (NHITS / NBEATSx / PatchTST / KAN) that calls Python via `reticulate` and a conda
   environment named `r-neuralforecast`. Requires conda + Python + the `neuralforecast` package.
   Not wired into anything that runs.
-- **`R/scrape_trading_econoimcs.R`** — a throwaway snippet for experimenting with the TE scrape
-  (note the typo in the filename). Not used.
 - **`R/tilfallandi/`** — dated, single-use analyses (oil-price scenarios, a 24%→11% petrol VAT
   change, carbon-tax effects, a forecast comparison). Each reads `data/spar.rds` and/or files in
   `data/greiningar/`. They feed one-off reports and the figures that get hardcoded into the

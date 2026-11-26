@@ -71,9 +71,11 @@ The two other manual workbooks are unchanged:
 - **gagnabanki.is export (pension funds, government funds).** Uses headless Chrome to click the
   portal's Excel button (same technique as `Vidaringa/macro_iceland`). If the portal UI changes,
   you get `gagnabanki.is skilaði engri Excel-skrá`.
-- **Download failure.** Each pull falls back to the last good copy in `data/sedlabanki_cache/`
-  with a **warning**, so the dashboard still updates but that series stops advancing. Watch the
-  run log for `nota vistað afrit`.
+- **Download failure.** Each pull (Seðlabanki, Hagstofa, Eurostat) falls back to the last good
+  copy in `data/sedlabanki_cache/` or `data/cache/`, so the dashboard still updates but that
+  series stops advancing. If a whole section fails, its tables are kept from the previous
+  `final_data.rds`. The run log ends with a `KEYRSLA:` summary listing every fallback
+  (see [R/villuvarnir.R](../R/villuvarnir.R)).
 - **Interest-rate notices** (`vextir`): the article slug is sometimes `nr-07-2026`, sometimes
   `nr-7-2025`; both are tried. A missing past month gives a warning `Fann ekki vaxtatilkynningu`.
 
@@ -85,37 +87,32 @@ rows. **Keep their layout stable.**
 
 ---
 
-## 3. Trading Economics scraping (the most fragile script)
+## 3. International comparison (`R/althjodleg_data.R`)
 
-`R/althjodleg_data.R` scrapes Trading Economics with **headless Chrome** (`chromote`) plus
-anti-bot evasion (spoofed user-agent claiming Chrome 131, masked `navigator.webdriver`, faked
-plugins/languages). This means:
+Until November 2026 this script scraped Trading Economics with headless Chrome. TE started
+answering with HTTP 403 and `data/altjodlegar.csv` silently stopped updating in October 2026, so
+it now uses official open APIs instead:
 
-- **Chrome/Chromium must be installed** on the VM (it runs the 16:00 job). If Chrome updates
-  in a way `chromote` can't drive, the inflation + bonds halves break.
-- **It waits on timers, not signals.** `scrape_te_page` polls up to 15× with `Sys.sleep(2)` for a
-  table to appear, then falls through to a `Sys.sleep(5)` and proceeds **anyway** — so on a slow
-  load it may parse an empty/partial page instead of erroring.
-- **Layout-dependent parsing.** cbrates.com assumes the data is the **3rd table** and a fixed
-  column order; TE inflation assumes the **first table**; TE bonds uses a "first non-numeric cell
-  = country, first numeric = yield" heuristic plus a hardcoded skip-list of section headers
-  (`"Major10Y", "Europe", "America", "Asia", "Africa"`). Any layout change on these sites
-  silently corrupts or empties the result.
-- **Latent bug — the `"Noregur"` catch-all.** The final Icelandic-name mapping ends with
-  `TRUE ~ "Noregur"` (Norway) as the default. **Any country that isn't explicitly listed silently
-  becomes "Noregur."** If TE's country naming drifts, you can get a wrong/duplicate Norway row
-  rather than an error.
-- **Two different Euro-area proxies.** The inflation map uses `"Euro Area"`; the bonds map uses
-  `"Germany"` (the eurozone 10-year is the German Bund). Easy to misread as a typo — it's
-  intentional.
+| Column | Source |
+|--------|--------|
+| `rate_numeric` | cbrates.com (static HTML, 3rd table) + Danmarks Nationalbank XML feed |
+| `cpi_yoy` | BIS `WS_LONG_CPI` (national CPI, y/y). Euro area = `XM`. New Zealand is quarterly. |
+| `yield_10y` | OECD `DF_FINMARK` `IRLT` (monthly average). Euro area = Germany (Bund). Iceland is not in the OECD data, so it uses Seðlabanki XML series 30103 (nominal 10y par yield), averaged over the same month. |
 
-**Debug aid:** every run writes `data/debug_te_inflation.html` and `data/debug_te_bonds.html` —
-the actual rendered pages. When a scrape produces garbage, open these to see what TE actually
-served.
+What can still go wrong:
 
-**If TE breaks and you need to publish anyway:** `data/altjodlegar.csv` is a plain CSV with
-columns `country, rate_numeric, cpi_yoy, real_policy_rate, yield_10y`. You can edit it by hand,
-commit, and the international page will use your values.
+- **cbrates.com layout.** Still a scrape: it assumes the data is the **3rd table** and a fixed
+  column order. If the layout changes, rates stop updating (see fallback below).
+- **A source stops publishing a country.** For example, the OECD stopped European CPI in
+  December 2025, which is why CPI comes from the BIS. Values older than 6 months are treated as
+  missing rather than shown.
+- **Yields are monthly averages** of the last full month, not today's value.
+
+**Fallback:** every source is cached (`data/cache/`), and any value that is still missing is
+taken from the previous `data/altjodlegar.csv`. The run log ends with a `KEYRSLA:` summary saying
+which countries/columns are old. The CSV never loses a row. If you need to override a value, the
+CSV is plain (`country, rate_numeric, cpi_yoy, real_policy_rate, yield_10y`) and can be edited
+by hand.
 
 ---
 
@@ -247,8 +244,10 @@ check that this token hasn't expired.
    Pages site shows today's date in the headline.
 3. **Did the portal rebuild?** If the external dashboard portal is also stale, check the
    **Trigger Rebuild** Action and the `GH_PAT` validity.
-4. **Sanity-check the international page** (most fragile): if every country looks like "Noregur",
-   or values are blank, the TE scrape failed — inspect `data/debug_te_*.html`.
+4. **Read the `KEYRSLA:` summary** at the end of `R/data_preparation.log` and
+   `R/althjodleg_data.log`. "allt gekk upp" means everything is fresh; otherwise it lists which
+   sources fell back to a cached copy (`AFRIT`) and which tables/values are from an earlier run
+   (`ELDRI`). The scripts finish either way, so this is the only place a failure shows up.
 5. **Sanity-check the forecast** around month boundaries: if the 6m/12m figures look frozen,
    bump the hardcoded anchor dates (§5).
 

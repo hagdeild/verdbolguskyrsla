@@ -1,4 +1,35 @@
-# Scrape cbrates, trading economics for policy rates and 10 year yield
+# ==============================================================================
+# ALÞJÓÐLEGUR SAMANBURÐUR - stýrivextir, verðbólga og 10 ára vextir
+# ==============================================================================
+#
+# Skrifar data/altjodlegar.csv (lesið í kafla 14.0.0 í R/data_preparation.R):
+#   country | rate_numeric | cpi_yoy | real_policy_rate | yield_10y
+# Allt sem brot (0,05 = 5%). Keyrt daglega kl. 16:00 (sjá R/schedule.R).
+#
+# HEIMILDIR (allar opinberar og opnar - engin vafraskröpun):
+#   Stýrivextir  cbrates.com (HTML-tafla) + Danmarks Nationalbank (XML)
+#   Verðbólga    BIS, WS_LONG_CPI - VNV hvers lands, 12 mánaða breyting (%)
+#                  https://data.bis.org/topics/CPI
+#                Evrusvæðið = XM (HICP evrusvæðisins). Nýja-Sjáland birtir
+#                aðeins ársfjórðungslega - BIS endurtekur það mánaðarlega.
+#   10 ára vextir OECD, DF_FINMARK, "IRLT" (langtímavextir ríkisbréfa,
+#                  mánaðarmeðaltal). Evrusvæðið = Þýskaland (þýska Bund-bréfið).
+#                Ísland vantar hjá OECD -> Seðlabankinn, XML röð 30103
+#                  ("Par-vextir (FLVR) óverðtryggt, 10 ár"), meðaltal sama
+#                  mánaðar og OECD-tölurnar.
+#
+# ATH. áður var verðbólga og 10 ára vextir skrapað af Trading Economics með
+# headless Chrome. TE byrjaði að loka á það (HTTP 403) og gögnin stóðu í stað
+# frá október 2026 - þess vegna var skipt yfir í opinberu heimildirnar hér.
+# Munur: verðbólgan er sú sama (opinber VNV), en 10 ára vextir eru nú
+# mánaðarmeðaltal síðasta heila mánaðar í stað dagsgildis.
+#
+# VILLUVARNIR: hver heimild er sótt sér (með endurtekningu og skyndiminni,
+# sjá R/villuvarnir.R). Vanti gildi fyrir land - hvort sem heimild liggur
+# niðri eða landið vantar í svarið - er gildið úr síðustu útgáfu
+# data/altjodlegar.csv notað og það skráð í yfirlitinu í lokin. Skriftan á því
+# aldrei að stöðvast og skráin missir aldrei land.
+# ==============================================================================
 
 # 1.0.0 SETUP ----
 
@@ -9,429 +40,238 @@ source("C:/R/rwd_setup.R")
 
 library(tidyverse)
 library(rvest)
-library(chromote)
+library(httr2)
 
 setwd("c:/Users/hd/Rwd/verdbolguskyrsla")
 
-# 2.0.0 STÝRIVEXTIR ----
-# Scrape central bank rates from cbrates.com
-scrape_cbrates <- function() {
-  page <- read_html("https://www.cbrates.com/")
+source("R/villuvarnir.R")
+source("R/sedlabanki_data.R") # si_xml_series(), si_cache_dir
 
-  # The data is in the 3rd table (1st=header, 2nd=navigation, 3rd=data)
-  rows <- page |>
+out_path <- "data/altjodlegar.csv"
+
+# Löndin og kóði hvers þeirra í hverri heimild. Röðin hér er röðin í skránni.
+# (Áður varð hvert land sem passaði ekki að "Noregur" - nú er allt skýrt.)
+lond_tbl <- tribble(
+  ~country       , ~cbrates               , ~bis , ~oecd ,
+  "Evrusvæðið"   , "Eurozone (ECB)"       , "XM" , "DEU" ,
+  "Bretland"     , "United Kingdom (BoE)" , "GB" , "GBR" ,
+  "Bandaríkin"   , "USA (Fed)"            , "US" , "USA" ,
+  "Kanada"       , "Canada (BoC)"         , "CA" , "CAN" ,
+  "Ísland"       , "Iceland"              , "IS" , NA    ,
+  "Pólland"      , "Poland"               , "PL" , "POL" ,
+  "Svíþjóð"      , "Sweden"               , "SE" , "SWE" ,
+  "Sviss"        , "Switzerland (SNB)"    , "CH" , "CHE" ,
+  "Nýja Sjáland" , "New Zealand"          , "NZ" , "NZL" ,
+  "Noregur"      , "Norway"               , "NO" , "NOR" ,
+  "Danmörk"      , NA                     , "DK" , "DNK"
+)
+
+# Síðasta útgáfa skrárinnar - varaleið fyrir gildi sem vantar.
+previous_tbl <- tryCatch(
+  read_csv(out_path, show_col_types = FALSE),
+  error = function(e) NULL
+)
+
+# Keyrir `code` (sem skilar tibble með `country` og einum gildisdálki).
+# Mistakist það er skilað tómri töflu og villan skráð - varaleiðin í kafla
+# 5.0.0 fyllir þá í gildin.
+from_source <- function(name, col, code) {
+  tryCatch(
+    {
+      out <- code
+      message(name, ": ", sum(!is.na(out[[col]])), " lönd")
+      out
+    },
+    error = function(e) {
+      log_event("VILLA", name, conditionMessage(e))
+      message("\n!!! VILLA í '", name, "': ", conditionMessage(e), "\n")
+      tibble(country = character(), !!col := numeric())
+    }
+  )
+}
+
+
+# 2.0.0 STÝRIVEXTIR ----
+
+# cbrates.com: gögnin eru í 3. töflunni; hver gagnalína hefur 6+ reiti:
+# 1 = fáni, 2 = vextir ("4.25 %" eða bil "3.50-3.75 %"), 3 = breyting,
+# 4 = ör, 5 = "Land | Heiti vaxta", 6 = dagsetning.
+scrape_cbrates <- function() {
+  rows <- read_html("https://www.cbrates.com/") |>
     html_elements("table") |>
     pluck(3) |>
     html_elements("tr")
 
-  # Parse each row, skipping headers/section titles
-  df <- map_dfr(rows, function(row) {
-    cells <- row |> html_elements("td")
-
-    # Data rows have 6+ cells (flag, rate, change, arrow, country|rate_name, date, ...)
-    if (length(cells) < 6) {
+  map_dfr(rows, function(row) {
+    cells <- row |> html_elements("td") |> html_text2() |> str_squish()
+    if (length(cells) < 6 || is.na(cells[2]) || !str_detect(cells[2], "%")) {
       return(NULL)
     }
-
-    cell_texts <- cells |> html_text2() |> str_squish()
-
-    # Cell layout: 1=flag, 2=rate, 3=change, 4=arrow, 5="Country | Rate Name", 6=date
-    rate <- cell_texts[2]
-    change <- cell_texts[3]
-    country_rate <- cell_texts[5]
-    date_text <- cell_texts[6]
-
-    # Skip rows that don't look like data (section headers, empty rows)
-    if (is.na(rate) | !str_detect(rate, "%")) {
-      return(NULL)
-    }
-
-    # Country and rate name are combined with "|" separator
-    parts <- str_split_fixed(country_rate, "\\|", 2)
-    country <- str_squish(parts[1])
-    rate_name <- str_squish(parts[2])
-
+    rate <- str_remove(cells[2], "\\s*%\\s*$") |>
+      str_split_1("-") |>
+      as.numeric() |>
+      mean() # miðgildi ef bil (t.d. Fed)
     tibble(
-      country = country,
-      rate_name = rate_name,
-      rate = rate,
-      change = change,
-      date = date_text
+      cbrates = str_squish(str_split_fixed(cells[5], "\\|", 2)[1]),
+      rate_numeric = rate / 100
     )
   })
-
-  df |>
-    filter(!is.na(country), country != "") |>
-    mutate(
-      # Parse rate as numeric (take midpoint for ranges like "3.50-3.75 %")
-      rate_clean = str_remove(rate, "\\s*%\\s*$"),
-      rate_numeric = case_when(
-        str_detect(rate_clean, "-") ~ {
-          parts <- str_split(rate_clean, "-")
-          map_dbl(parts, ~ mean(as.numeric(.x)))
-        },
-        TRUE ~ as.numeric(rate_clean)
-      ),
-      change_numeric = as.numeric(change),
-      date = dmy(date)
-    ) |>
-    select(country, rate_name, rate, rate_numeric, change, change_numeric, date)
 }
 
-# Run it
-cb_rates <- scrape_cbrates()
-
-cb_rates <- cb_rates |>
-  select(country, rate_numeric) |>
-  mutate(rate_numeric = rate_numeric / 100)
-
-
-# 2.1.0 Danmörk ----
-
-# ==============================================================================
-# Get Denmark's current-account rate from Danmarks Nationalbank
-#
-# The HTML table on the page is JavaScript-rendered, but Nationalbanken
-# provides XML feeds directly. We use the current-account rate (FOL) feed.
-# Fallback: scrape the HTML page with td/th if XML doesn't work.
-# ==============================================================================
-
+# Danmarks Nationalbank: XML-straumur fyrir viðskiptareikningsvexti (FOL).
+# Fyrsta rate="X,XX" eigindið er nýjasta gildið.
 get_denmark_rate <- function() {
-  # --- Try 1: XML feed (most reliable) ---
-  xml_url <- "https://www.nationalbanken.dk/interestrates?lang=da&format=xml&typeCodes=FOL"
-
-  rate <- tryCatch(
-    {
-      resp <- httr::GET(xml_url)
-      xml_text_raw <- httr::content(resp, as = "text", encoding = "UTF-8")
-
-      # Extract all rate="X,XX" attribute values with regex
-      rate_matches <- str_extract_all(xml_text_raw, '(?<=rate=")[^"]+')[[1]]
-
-      if (length(rate_matches) > 0) {
-        # Take the first (most recent) rate, convert comma decimal to dot
-        as.numeric(str_replace(rate_matches[1], ",", "."))
-      } else {
-        NA_real_
-      }
-    },
-    error = function(e) {
-      message("XML feed failed: ", e$message)
-      NA_real_
-    }
-  )
-
-  # --- Try 2: Scrape HTML page with td/th ---
-  if (is.na(rate)) {
-    message("Trying HTML scrape...")
-
-    page <- read_html(
-      httr::GET(
-        "https://www.nationalbanken.dk/en/what-we-do/stable-prices-monetary-policy-and-the-danish-economy/official-interest-rates",
-        httr::user_agent(
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-        )
-      )
-    )
-
-    cells <- page |>
-      html_elements("td, th") |>
-      html_text2() |>
-      str_squish()
-
-    # Find "Current-account" or "Foliorent" then grab the next numeric value
-    idx <- str_which(
-      cells,
-      regex("current.account|foliorente", ignore_case = TRUE)
-    )[1]
-
-    if (!is.na(idx)) {
-      # Look at the next few cells for a number
-      remaining <- cells[(idx + 1):min(idx + 5, length(cells))]
-      nums <- suppressWarnings(as.numeric(str_replace(remaining, ",", ".")))
-      rate <- nums[!is.na(nums)][1]
-    }
-  }
-
-  # Return as tibble
-  tibble(
-    country = "Denmark",
-    rate_numeric = rate / 100 # Convert from percentage to decimal if needed
-  )
-}
-
-denmark_rate <- get_denmark_rate()
-
-cb_rates <- cb_rates |>
-  bind_rows(denmark_rate)
-
-
-# 3.2.0 VERÐBÓLGA ----
-
-scrape_te_page <- function(b, url) {
-  # Inject stealth script BEFORE navigation so it runs on page load
-  b$Page$addScriptToEvaluateOnNewDocument(
-    source = "
-      Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-      Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
-      Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
-      window.chrome = {runtime: {}};
-    "
-  )
-  b$Page$navigate(url)
-
-  # Wait for table data to load
-  loaded <- FALSE
-  for (i in 1:15) {
-    Sys.sleep(2)
-    check <- b$Runtime$evaluate(
-      "document.querySelectorAll('table td').length"
-    )$result$value
-    if (!is.null(check) && check > 10) {
-      loaded <- TRUE
-      break
-    }
-  }
-  if (!loaded) Sys.sleep(5)
-
-  html_text <- b$Runtime$evaluate(
-    "document.documentElement.outerHTML"
-  )$result$value
-
-  read_html(html_text)
-}
-
-scrape_te_inflation <- function(b) {
-  # NOTE: the old "/inflation-rate-" URL (trailing hyphen) now redirects to the
-  # TE homepage, and the plain "/inflation-rate" page only lists G20 countries
-  # (no Iceland/Nordics). "?continent=world" returns the full ~190-country list.
-  page <- scrape_te_page(
-    b,
-    "https://tradingeconomics.com/country-list/inflation-rate?continent=world"
-  )
-
-  # Debug: save HTML to inspect if table is missing
-  dir.create("data", showWarnings = FALSE)
-  writeLines(as.character(page), "data/debug_te_inflation.html")
-
-  # TE splits the header and body into two separate <table> elements, so
-  # html_element("table") only sees the header (zero rows). Parse the cells
-  # directly instead and keep rows that look like real data.
-  rows <- page |>
-    html_elements("table tr") |>
-    map(\(row) html_elements(row, "td, th") |> html_text2() |> str_squish())
-
-  tbl <- map_dfr(rows, function(cells) {
-    if (length(cells) < 5) {
-      return(NULL)
-    }
-
-    country <- cells[1]
-    last <- suppressWarnings(as.numeric(cells[2]))
-    previous <- suppressWarnings(as.numeric(cells[3]))
-
-    # Skip the header row and anything without a numeric reading
-    if (country == "" || is.na(last)) {
-      return(NULL)
-    }
-
-    tibble(
-      country = country,
-      last = last,
-      previous = previous,
-      reference = cells[4],
-      unit = cells[5]
-    )
-  })
-
-  if (nrow(tbl) == 0) {
-    stop("No inflation rows parsed. Check data/debug_te_inflation.html")
-  }
-
-  tbl
-}
-
-# Your countries of interest (matched to Trading Economics names)
-my_countries <- c(
-  "Euro Area", # Eurozone (ECB)
-  "United Kingdom", # United Kingdom (BoE)
-  "United States", # USA (Fed)
-  "Canada", # Canada (BoC)
-  "Iceland",
-  "Poland",
-  "Sweden",
-  "Switzerland",
-  "New Zealand",
-  "Norway",
-  "Denmark"
-)
-
-# Mapping to your cbrates.com names
-te_to_cbrates <- tribble(
-  ~te_name         , ~country               ,
-  "Euro Area"      , "Eurozone (ECB)"       ,
-  "United Kingdom" , "United Kingdom (BoE)" ,
-  "United States"  , "USA (Fed)"            ,
-  "Canada"         , "Canada (BoC)"         ,
-  "Iceland"        , "Iceland"              ,
-  "Poland"         , "Poland"               ,
-  "Sweden"         , "Sweden"               ,
-  "Switzerland"    , "Switzerland (SNB)"    ,
-  "New Zealand"    , "New Zealand"          ,
-  "Norway"         , "Norway"               ,
-  "Denmark"        , "Denmark"              ,
-)
-
-# Launch shared headless Chrome for Trading Economics scraping
-te_chrome <- Chromote$new(
-  browser = Chrome$new(
-    args = c(
-      "--disable-blink-features=AutomationControlled",
-      "--window-size=1920,1080",
-      "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      "--disable-features=AutomationControlled",
-      "--disable-infobars"
-    )
-  )
-)
-te_session <- te_chrome$new_session()
-
-# Override user-agent via CDP (more reliable than command-line flag)
-te_session$Network$setUserAgentOverride(
-  userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
-
-# Hide automation signals from bot detection
-te_session$Runtime$evaluate("
-  Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-  Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
-  Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
-  window.chrome = {runtime: {}};
-")
-
-# Run
-all_inflation <- scrape_te_inflation(te_session)
-
-althjodleg_verdbolga_tbl <- all_inflation |>
-  filter(country %in% my_countries) |>
-  left_join(te_to_cbrates, by = c("country" = "te_name")) |>
-  select(
-    country = country.y,
-    cpi_yoy = last,
-    previous,
-    reference,
-    unit
+  txt <- request(
+    "https://www.nationalbanken.dk/interestrates?lang=da&format=xml&typeCodes=FOL"
   ) |>
-  arrange(desc(cpi_yoy)) |>
-  mutate(cpi_yoy = cpi_yoy / 100)
-
-
-# 3.0.0 10-year bond rates ----
-
-# ==============================================================================
-# Scrape 10Y government bond yields from Trading Economics
-# The /bonds page has multiple tables: Major10Y, Europe, America, Asia, etc.
-# We parse td/th cells directly to avoid html_table() type-guessing issues.
-# ==============================================================================
-# Bond data is scraped locally with R/update_bonds.R and saved to data/te_bonds.csv
-# all_bonds <- read_csv("data/te_bonds.csv", show_col_types = FALSE)
-
-scrape_te_bonds <- function(b) {
-  page <- scrape_te_page(b, "https://tradingeconomics.com/bonds")
-
-  # Debug: save HTML to inspect if table is missing
-  dir.create("data", showWarnings = FALSE)
-  writeLines(as.character(page), "data/debug_te_bonds.html")
-
-  tables <- page |> html_elements("table")
-
-  map_dfr(tables, function(tbl) {
-    rows <- tbl |> html_elements("tr")
-
-    map_dfr(rows, function(row) {
-      cells <- row |> html_elements("td, th") |> html_text2() |> str_squish()
-
-      if (length(cells) < 3) return(NULL)
-
-      # Country name: first non-empty, non-numeric cell
-      country <- cells[cells != "" & !str_detect(cells, "^[0-9.\\-]+$")][1]
-
-      # First numeric value is the yield
-      nums <- suppressWarnings(as.numeric(cells))
-      yield <- nums[!is.na(nums)][1]
-
-      if (is.na(country) || is.na(yield)) return(NULL)
-
-      # Skip section headers
-      if (country %in% c("Major10Y", "Europe", "America", "Asia", "Africa")) {
-        return(NULL)
-      }
-
-      tibble(country = country, yield_10y = yield)
-    })
-  }) |>
-    distinct(country, .keep_all = TRUE)
+    req_timeout(60) |>
+    req_perform() |>
+    resp_body_string(encoding = "UTF-8")
+  rate <- str_extract(txt, '(?<=rate=")[^"]+') |>
+    str_replace(",", ".") |>
+    as.numeric()
+  if (is.na(rate)) stop("Fann ekki vexti í XML-straumi Nationalbanken")
+  tibble(country = "Danmörk", rate_numeric = rate / 100)
 }
 
-# Run (reuse same chromote session)
-all_bonds <- scrape_te_bonds(te_session)
-
-# Clean up headless Chrome
-try(te_session$close(), silent = TRUE)
-try(te_chrome$close(), silent = TRUE)
-
-# Mapping: Trading Economics name -> your cbrates.com name
-te_to_cbrates <- tribble(
-  ~te_name         , ~country               ,
-  "United States"  , "USA (Fed)"            ,
-  "United Kingdom" , "United Kingdom (BoE)" ,
-  "Germany"        , "Eurozone (ECB)"       ,
-  "Canada"         , "Canada (BoC)"         ,
-  "Iceland"        , "Iceland"              ,
-  "Poland"         , "Poland"               ,
-  "Sweden"         , "Sweden"               ,
-  "Switzerland"    , "Switzerland (SNB)"    ,
-  "New Zealand"    , "New Zealand"          ,
-  "Norway"         , "Norway"               ,
-  "Denmark"        , "Denmark"
+rates_tbl <- bind_rows(
+  from_source("Stýrivextir (cbrates.com)", "rate_numeric", {
+    fetch_cached("cbrates", scrape_cbrates) |>
+      inner_join(lond_tbl |> select(country, cbrates), by = "cbrates") |>
+      distinct(country, .keep_all = TRUE) |>
+      select(country, rate_numeric)
+  }),
+  from_source("Stýrivextir Danmerkur", "rate_numeric", {
+    fetch_cached("nationalbanken_fol", get_denmark_rate)
+  })
 )
 
 
-my_bonds_tbl <- all_bonds |>
-  inner_join(te_to_cbrates, by = c("country" = "te_name")) |>
-  select(country = country.y, te_name = country, yield_10y) |>
-  arrange(desc(yield_10y)) |>
-  mutate(yield_10y = yield_10y / 100)
+# 3.0.0 VERÐBÓLGA - BIS ----
+
+# BIS SDMX REST: WS_LONG_CPI / <tíðni>.<land>.<eining>, eining 771 = 12 mánaða
+# breyting í %. Fyrir hvert land er tekið NÝJASTA gildið sem er ekki tómt (t.d.
+# vantaði Bandaríkin fyrir október 2026), en aðeins ef það er innan við 6
+# mánaða gamalt - eldra gildi telst vanta (þá er síðasta skrá notuð).
+cpi_tbl <- from_source("Verðbólga (BIS)", "cpi_yoy", {
+  fetch_cached("bis_cpi", \() {
+    request(paste0(
+      "https://stats.bis.org/api/v1/data/WS_LONG_CPI/M.",
+      paste(lond_tbl$bis, collapse = "+"),
+      ".771/all?startPeriod=", format(today() - months(18), "%Y-%m"),
+      "&detail=dataonly"
+    )) |>
+      req_headers(Accept = "application/vnd.sdmx.data+csv;version=1.0.0") |>
+      req_timeout(120) |>
+      req_perform() |>
+      resp_body_string(encoding = "UTF-8") |>
+      I() |>
+      read_csv(show_col_types = FALSE)
+  }) |>
+    filter(!is.na(OBS_VALUE)) |>
+    mutate(period = ym(TIME_PERIOD)) |>
+    filter(period >= floor_date(today(), "month") - months(6)) |>
+    slice_max(period, n = 1, by = REF_AREA, with_ties = FALSE) |>
+    inner_join(lond_tbl |> select(country, bis), by = c("REF_AREA" = "bis")) |>
+    transmute(country, cpi_yoy = OBS_VALUE / 100)
+})
 
 
-# 14.4.0 Sameina ----
-altjodlegar_upplysingar_tbl <- cb_rates |>
-  left_join(althjodleg_verdbolga_tbl |> select(country, cpi_yoy)) |>
-  drop_na() |>
-  mutate(real_policy_rate = (1 + rate_numeric) / (1 + cpi_yoy) - 1) |>
-  left_join(my_bonds_tbl |> select(-te_name))
+# 4.0.0 10 ÁRA VEXTIR - OECD + SEÐLABANKINN ----
 
-# laga nöfn
+# OECD SDMX REST: DF_FINMARK / <land>.M.IRLT.PA.<5 víddir>. Mánaðarmeðaltöl í %.
+# Sama 6 mánaða regla og fyrir verðbólguna.
+oecd_yield_raw <- tryCatch(
+  fetch_cached("oecd_irlt", \() {
+    request(paste0(
+      "https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/",
+      paste(na.omit(lond_tbl$oecd), collapse = "+"),
+      ".M.IRLT.PA.....?startPeriod=", format(today() - months(18), "%Y-%m")
+    )) |>
+      req_headers(Accept = "application/vnd.sdmx.data+csv; charset=utf-8") |>
+      req_timeout(120) |>
+      req_perform() |>
+      resp_body_string(encoding = "UTF-8") |>
+      I() |>
+      read_csv(show_col_types = FALSE)
+  }) |>
+    filter(!is.na(OBS_VALUE)) |>
+    mutate(period = ym(TIME_PERIOD)) |>
+    filter(period >= floor_date(today(), "month") - months(6)) |>
+    slice_max(period, n = 1, by = REF_AREA, with_ties = FALSE),
+  error = function(e) e
+)
+
+yield_oecd_tbl <- from_source("10 ára vextir (OECD)", "yield_10y", {
+  if (inherits(oecd_yield_raw, "error")) stop(oecd_yield_raw)
+  oecd_yield_raw |>
+    inner_join(lond_tbl |> select(country, oecd), by = c("REF_AREA" = "oecd")) |>
+    transmute(country, yield_10y = OBS_VALUE / 100)
+})
+
+# Ísland: meðaltal daglegra gilda í sama mánuði og flest OECD-gildin eiga við
+# (ef OECD-gögn vanta: síðasti heili mánuður).
+yield_is_tbl <- from_source("10 ára vextir Íslands (Seðlabankinn)", "yield_10y", {
+  month_used <- if (!inherits(oecd_yield_raw, "error") && nrow(oecd_yield_raw) > 0) {
+    oecd_yield_raw |> count(period) |> slice_max(n, n = 1, with_ties = FALSE) |> pull(period)
+  } else {
+    floor_date(today(), "month") - months(1)
+  }
+  is_daily <- fetch_cached(
+    "is_10y_par",
+    \() si_xml_series(30103, from = format(today() - months(6), "%Y-%m-%d")),
+    dir = si_cache_dir
+  ) |>
+    filter(floor_date(date, "month") == month_used)
+  if (nrow(is_daily) == 0) stop("Engin gildi fyrir ", format(month_used, "%Y-%m"))
+  tibble(country = "Ísland", yield_10y = mean(is_daily$value) / 100)
+})
+
+yield_tbl <- bind_rows(yield_oecd_tbl, yield_is_tbl)
+
+
+# 5.0.0 SAMEINA OG VISTA ----
+
+altjodlegar_upplysingar_tbl <- lond_tbl |>
+  select(country) |>
+  left_join(rates_tbl, by = "country") |>
+  left_join(cpi_tbl, by = "country") |>
+  left_join(yield_tbl, by = "country")
+
+# Varaleið: gildi sem vantar er tekið úr síðustu útgáfu skrárinnar.
+for (col in c("rate_numeric", "cpi_yoy", "yield_10y")) {
+  missing <- is.na(altjodlegar_upplysingar_tbl[[col]])
+  if (!any(missing)) next
+  old <- if (!is.null(previous_tbl) && col %in% names(previous_tbl)) {
+    previous_tbl[[col]][match(altjodlegar_upplysingar_tbl$country, previous_tbl$country)]
+  } else {
+    rep(NA_real_, nrow(altjodlegar_upplysingar_tbl))
+  }
+  filled <- missing & !is.na(old)
+  if (any(filled)) {
+    altjodlegar_upplysingar_tbl[[col]][filled] <- old[filled]
+    log_event("ELDRI", col, paste0(
+      "gildi úr síðustu skrá fyrir: ",
+      paste(altjodlegar_upplysingar_tbl$country[filled], collapse = ", ")
+    ))
+  }
+  if (any(missing & !filled)) {
+    log_event("VANTAR", col, paste(
+      altjodlegar_upplysingar_tbl$country[missing & !filled], collapse = ", "
+    ))
+  }
+}
+
 altjodlegar_upplysingar_tbl <- altjodlegar_upplysingar_tbl |>
-  mutate(
-    country = case_when(
-      country == "Eurozone (ECB)" ~ "Evrusvæðið",
-      country == "United Kingdom (BoE)" ~ "Bretland",
-      country == "USA (Fed)" ~ "Bandaríkin",
-      country == "Canada (BoC)" ~ "Kanada",
-      country == "Iceland" ~ "Ísland",
-      country == "Poland" ~ "Pólland",
-      country == "Sweden" ~ "Svíþjóð",
-      country == "Switzerland (SNB)" ~ "Sviss",
-      country == "New Zealand" ~ "Nýja Sjáland",
-      country == "Denmark" ~ "Danmörk",
-      TRUE ~ "Noregur"
-    )
-  )
+  mutate(real_policy_rate = (1 + rate_numeric) / (1 + cpi_yoy) - 1) |>
+  select(country, rate_numeric, cpi_yoy, real_policy_rate, yield_10y)
 
+print(altjodlegar_upplysingar_tbl)
 
-altjodlegar_upplysingar_tbl |>
-  write_csv("data/altjodlegar.csv")
+tryCatch(
+  write_csv(altjodlegar_upplysingar_tbl, out_path),
+  error = function(e) log_event("VILLA", out_path, paste("gat ekki vistað:", conditionMessage(e)))
+)
 
-
+print_run_summary()
 print(paste0("Uppfærslu lokið - ", today()))
