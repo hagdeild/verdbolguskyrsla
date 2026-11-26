@@ -34,18 +34,11 @@
 
 si_cache_dir <- "data/sedlabanki_cache"
 
+# fetch_cached() er skilgreint í R/villuvarnir.R (sourced á undan þessari skrá).
+# Ein tilraun hér, því gagnabanki.is-föllin reyna sjálf aftur, og min_rows = 0
+# því almennir vextir geta réttilega skilað engum nýjum mánuðum.
 si_cached <- function(name, fetch) {
-  path <- file.path(si_cache_dir, paste0(name, ".rds"))
-  out <- tryCatch(fetch(), error = function(e) e)
-  if (!inherits(out, "error")) {
-    dir.create(si_cache_dir, showWarnings = FALSE, recursive = TRUE)
-    write_rds(out, path)
-    return(out)
-  }
-  if (!file.exists(path)) stop("Seðlabankagögn '", name, "': ", conditionMessage(out))
-  warning("Seðlabankagögn '", name, "' - niðurhal mistókst, nota vistað afrit (",
-          format(file.mtime(path), "%Y-%m-%d"), "): ", conditionMessage(out), call. = FALSE)
-  read_rds(path)
+  fetch_cached(name, fetch, dir = si_cache_dir, tries = 1, min_rows = 0)
 }
 
 
