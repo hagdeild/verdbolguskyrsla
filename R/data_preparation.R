@@ -2746,7 +2746,14 @@ system("git add .")
 system('git commit -m "Auto update data"')
 
 if (system("git push origin main") != 0) {
-  system("git pull --rebase origin main")
+  # .rds-skrárnar eru tvíundarskrár sem ekki er hægt að sameina. Í árekstri
+  # gildir útgáfan sem var að verða til hér (nýjustu gögnin). Í rebase vísar
+  # "-X theirs" á commit-ið sem verið er að endurspila, þ.e. OKKAR commit.
+  if (system("git pull --rebase -X theirs origin main") != 0) {
+    # Skilja ekki við repo-ið í miðju rebase.
+    system("git rebase --abort")
+    stop("git pull --rebase mistókst - leystu úr árekstrinum handvirkt og ýttu.")
+  }
   system("git push origin main")
 }
 
