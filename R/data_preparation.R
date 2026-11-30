@@ -2770,7 +2770,7 @@ run_step("16.2.0 Spár - líkan", {
 
   fc_medium_tbl <- medium_mtbl %>%
     modeltime_forecast(
-      h = 6,
+      h = 12,
       actual_data = medium_data_tbl,
       keep_data = TRUE
     )

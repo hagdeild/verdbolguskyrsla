@@ -26,8 +26,9 @@ vnv_tbl <- vnv_tbl |>
 # Best univariate ----
 fc_best_ls <- get_univariate_forecasts(
   data = vnv_tbl,
-  horizon = 6,
-  slice_limit = 6,
+  horizon = 12,
+  slice_limit = 2, 
+  skip = 3,
   ensemble = TRUE
 )
 
