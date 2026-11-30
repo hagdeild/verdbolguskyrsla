@@ -96,6 +96,19 @@
 # C:/R/rwd_setup.R.
 # source("C:/R/rwd_setup.R")
 
+# Vinnumappa = rót verkefnisins. Áætlaða verkið (schtasks) ræsir Rscript í
+# C:\Windows\System32, svo allar afstæðar slóðir (R/..., data/...) brotna nema
+# skipt sé um möppu áður en nokkuð er lesið. Slóðin er leidd af staðsetningu
+# skriftunnar sjálfrar (R/data_preparation.R -> foreldramappan), svo ekkert er
+# harðkóðað. Í gagnvirkri keyrslu (RStudio-verkefni) er ekkert --file= og
+# vinnumappan látin óbreytt.
+local({
+  file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+  if (length(file_arg) == 1) {
+    setwd(dirname(dirname(normalizePath(sub("^--file=", "", file_arg)))))
+  }
+})
+
 library(tidyverse)
 
 # Villuvarnir: skyndiminni fyrir niðurhal, run_step() fyrir kafla og
@@ -115,11 +128,6 @@ for (pkg in c(
     log_event("VILLA", paste0("pakki ", pkg), "tókst ekki að hlaða")
   }
 }
-
-# VARÚÐ: harðkóðuð slóð bundin við eina vél/notanda ("hd"). Allar skráaslóðir
-# neðar (data/...) eru afstæðar við þetta. Á annarri vél þarf að breyta þessu
-# (eða athugasemda það út og treysta á here::here() / RStudio-verkefnisrótina).
-# setwd("c:/Users/hd/Rwd/verdbolguskyrsla")
 
 run_step("1.0.0 Lönd", {
   # data/lond.csv: iso_3, land (+ fleiri stuðlar sem eru ekki notaðir hér)
