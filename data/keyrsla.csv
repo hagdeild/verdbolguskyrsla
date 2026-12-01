@@ -1,0 +1,3 @@
+time,level,what,msg
+2026-12-01T09:03:27Z,KEYRSLA,data_preparation.R,lokið
+2026-12-01T09:01:35Z,AFRIT,almennir_vextir,"niðurhal mistókst, nota afrit frá 2026-11-30: ℹ In index: 7. Caused by error in `.f()`: ! Gat ekki lesið vexti úr tilkynningu nr-12-2026"

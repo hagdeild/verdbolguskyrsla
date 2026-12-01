@@ -97,7 +97,8 @@ from_source <- function(name, col, code) {
 # 1 = fáni, 2 = vextir ("4.25 %" eða bil "3.50-3.75 %"), 3 = breyting,
 # 4 = ör, 5 = "Land | Heiti vaxta", 6 = dagsetning.
 scrape_cbrates <- function() {
-  rows <- read_html("https://www.cbrates.com/") |>
+  # download_tmp(): tímamörk, sjá R/villuvarnir.R
+  rows <- read_html(download_tmp("https://www.cbrates.com/")) |>
     html_elements("table") |>
     pluck(3) |>
     html_elements("tr")

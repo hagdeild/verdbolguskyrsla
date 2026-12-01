@@ -1,0 +1,42 @@
+name: Data freshness
+
+# Varar við ef R/data_preparation.R á VM-inu hefur ekki skilað nýjum gögnum.
+# Skriftan skrifar data/keyrsla.csv í hverri keyrslu (fyrsta gagnalína = tími
+# keyrslunnar, síðan allt sem fór úrskeiðis). Sé hún eldri en MAX_AGE_HOURS
+# mistekst þessi keyrsla - og GitHub sendir tölvupóst. Atriði sem fóru
+# úrskeiðis í síðustu keyrslu birtast sem viðvaranir í yfirliti keyrslunnar.
+#
+# Keyrt kl. 12:00 UTC: VM-ið keyrir kl. 09:01 og ýtir yfirleitt innan hálftíma.
+# Þetta verk birtir ekkert og stöðvar ekki publish.yml.
+
+on:
+  schedule:
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      MAX_AGE_HOURS: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check last pipeline run
+        run: |
+          f=data/keyrsla.csv
+          if [ ! -f "$f" ]; then
+            echo "::error::$f vantar - R/data_preparation.R hefur ekki keyrt til enda. Sjá R/data_preparation.log á VM-inu."
+            exit 1
+          fi
+          last=$(sed -n 2p "$f" | cut -d, -f1)
+          age_h=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 3600 ))
+          echo "Síðasta keyrsla: $last ($age_h klst. síðan)"
+          tail -n +3 "$f" | while IFS= read -r line; do echo "::warning::$line"; done
+          if [ "$age_h" -gt "$MAX_AGE_HOURS" ]; then
+            echo "::error::R/data_preparation.R hefur ekki skilað gögnum í $age_h klst. Sjá R/data_preparation.log á VM-inu (og Last Result í Task Scheduler: hd_verdb_data_prep)."
+            exit 1
+          fi

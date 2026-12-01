@@ -5,6 +5,10 @@ format:
         scrolling: false
         css: styles.css
         include-after-body: wf-toggle.html
+execute:
+    # Villa í einum kóðabút má ALDREI stöðva byggingu síðunnar - þá er ekkert
+    # birt og mælaborðið uppfærist ekki. Sjá villukrókinn í næsta kóðabút.
+    error: true
 ---
 
 ```{r, pakkar}
@@ -12,6 +16,15 @@ library(tidyverse)
 library(scales)
 library(plotly)
 library(gt)
+
+# Ef kóðabútur mistekst (tafla vantar eða er á óvæntu formi) birtist stutt
+# athugasemd í stað villunnar og síðan er byggð áfram. Villan sjálf fer í
+# keyrsluannálinn og sem viðvörun ("::warning::") í yfirliti GitHub Actions.
+knitr::knit_hooks$set(error = function(x, options) {
+  msg <- gsub("\\s+", " ", paste(x, collapse = " "))
+  message("::warning title=index.qmd::Kóðabútur '", options$label, "' mistókst: ", msg)
+  "\n\n*Ekki tókst að birta þetta - gögn vantar eða eru á óvæntu formi.*\n\n"
+})
 
 ```
 
@@ -614,14 +627,20 @@ vr_layout(p5, tooltip_percent = TRUE)
 isl_manudur <- c("janúar", "febrúar", "mars", "apríl", "maí", "júní",
                   "júlí", "ágúst", "september", "október", "nóvember", "desember")
 
-wf_12m_dates <- sort(unique(data_ls$pbi_inflation_waterfall$date), decreasing = TRUE)[1:3]
-wf_12m_labels <- paste0(isl_manudur[month(wf_12m_dates)], " ", year(wf_12m_dates))
-# Pad to 3 if fewer dates available
-if (length(wf_12m_dates) < 3) {
-  wf_12m_dates  <- c(wf_12m_dates, rep(NA_Date_, 3 - length(wf_12m_dates)))
-  wf_12m_labels <- c(wf_12m_labels, rep("Engin gögn", 3 - length(wf_12m_labels)))
-}
+# wf_12m_* eru notuð í fyrirsögnum (`r ...`) og í `eval: !expr` hér að neðan.
+# Þar eru villur EKKI gripnar af error: true, svo þessi kóðabútur má aldrei
+# mistakast: vanti gögn verða flipar "Engin gögn" og myndirnar eru ekki keyrðar.
+# ([1:3] fyllir sjálft upp með NA ef dagsetningar eru færri en 3.)
+wf_12m_dates <- tryCatch(
+  as.Date(sort(unique(data_ls$pbi_inflation_waterfall$date), decreasing = TRUE))[1:3],
+  error = function(e) as.Date(rep(NA, 3))
+)
 wf_12m_has <- !is.na(wf_12m_dates)
+wf_12m_labels <- ifelse(
+  wf_12m_has,
+  paste0(isl_manudur[month(wf_12m_dates)], " ", year(wf_12m_dates)),
+  "Engin gögn"
+)
 ```
 
 ## Row {.tabset}
@@ -629,6 +648,7 @@ wf_12m_has <- !is.na(wf_12m_dates)
 ### `r wf_12m_labels[1]`
 
 ```{r waterfall_12m_1, results = 'asis'}
+#| eval: !expr wf_12m_has[1]
 d <- wf_12m_dates[1]
 wf_data <- data_ls$pbi_inflation_waterfall |> filter(date == d) |> drop_na(ahrif, verdbolga)
 wf_toggle_pair(function(show_change) {
@@ -691,10 +711,12 @@ wf_toggle_pair(function(show_change) {
 # Framlag undirliða 1m
 
 ```{r waterfall_1m_setup}
-wf_1m_data <- data_ls$pbi_inflation_waterfall |> drop_na(ahrif_1m)
+# wf_1m_dates/labels/has fyrst - þau eru notuð utan kóðabúta (sjá 12m að ofan)
+# og verða að vera til þótt wf_1m_data mistakist.
 wf_1m_dates <- wf_12m_dates
 wf_1m_labels <- wf_12m_labels
 wf_1m_has <- wf_12m_has
+wf_1m_data <- data_ls$pbi_inflation_waterfall |> drop_na(ahrif_1m)
 ```
 
 ## Row {.tabset}
@@ -702,6 +724,7 @@ wf_1m_has <- wf_12m_has
 ### `r wf_1m_labels[1]`
 
 ```{r waterfall_1m_1, results = 'asis'}
+#| eval: !expr wf_1m_has[1]
 d <- wf_1m_dates[1]
 wf_d <- wf_1m_data |> filter(date == d) |> drop_na(ahrif_1m, verdbolga_1m)
 wf_toggle_pair(function(show_change) {
@@ -1517,11 +1540,17 @@ p17_plotly |>
 ## Row
 
 ```{r, verðbólguspá_valuebox_prep}
-fc_1m  <- fc_ls$verdbolguspa_valuebox$spa_1m
+# fc_6m og fc_12m eru birt með `{r}` í textanum að neðan, þar sem villur eru
+# EKKI gripnar af error: true - því má þessi kóðabútur aldrei mistakast.
+fc_value <- function(col) {
+  v <- tryCatch(fc_ls$verdbolguspa_valuebox[[col]], error = function(e) NULL)
+  if (length(v) == 0 || is.na(v[1])) "-" else v[1]
+}
+fc_1m  <- fc_value("spa_1m")
 
 # ágúst 2026
-fc_6m  <- fc_ls$verdbolguspa_valuebox$fc_6m
-fc_12m <- fc_ls$verdbolguspa_valuebox$fc_12m
+fc_6m  <- fc_value("fc_6m")
+fc_12m <- fc_value("fc_12m")
 
 
 ```

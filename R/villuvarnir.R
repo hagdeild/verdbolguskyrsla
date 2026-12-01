@@ -5,7 +5,10 @@
 # Sourced efst í R/data_preparation.R (á eftir library(tidyverse), á undan
 # R/sedlabanki_data.R sem notar fetch_cached()).
 #
-# Þrjú lög af vörnum:
+# Fjögur lög af vörnum:
+#
+#  0. download_tmp() / req_net_limits() - öll netköll hafa tímamörk, svo að
+#     þjónn sem hættir að svara getur ekki látið keyrsluna hanga.
 #
 #  1. fetch_cached() / hagstofa_csv2() - hvert niðurhal (Hagstofa, Eurostat,
 #     Seðlabanki) er reynt aftur ef það mistekst. Takist það er niðurstaðan
@@ -60,6 +63,37 @@ check_shape <- function(x, n_col = NULL, min_rows = 1) {
 }
 
 
+# 0.1.0 TÍMAMÖRK Á NETKÖLLUM ----
+
+# Netkall án tímamarka hangir AÐ EILÍFU ef þjónn tekur við tengingu en svarar
+# aldrei (prófað: read_csv2(url), xml2::read_xml(url), rvest::read_html(url),
+# httr::GET() og httr2 án req_timeout() hanga öll). Þá klárast keyrslan aldrei,
+# ekkert er vistað eða ýtt, og Task Scheduler ræsir ekki næstu daga á meðan.
+# (setTimeLimit() dugar EKKI: í Rscript sleppur villan framhjá tryCatch og
+# stöðvar alla skriftuna.)
+#
+# REGLA: ekkert netkall má vera án tímamarka. Sæktu skrár með download_tmp()
+# og lestu svo staðbundnu skrána; settu req_net_limits() á öll httr2-köll og
+# httr::timeout(http_timeout) á httr-köll.
+http_timeout <- 300 # s, hámarkstími alls niðurhals
+
+# Hættir ef ekkert berst í 60 s eða heildartíminn fer yfir http_timeout.
+req_net_limits <- function(req) {
+  req |>
+    httr2::req_timeout(http_timeout) |>
+    httr2::req_options(low_speed_limit = 1, low_speed_time = 60)
+}
+
+# Sækir `url` í tímabundna skrá og skilar slóðinni á hana.
+download_tmp <- function(url, fileext = "") {
+  tmp <- tempfile(fileext = fileext)
+  httr2::request(url) |>
+    req_net_limits() |>
+    httr2::req_perform(path = tmp)
+  tmp
+}
+
+
 # 1.0.0 NIÐURHAL MEÐ SKYNDIMINNI ----
 
 # `fetch` er fall án viðfanga sem sækir gögnin. `n_col` (valfrjálst) er
@@ -101,7 +135,7 @@ fetch_cached <- function(name, fetch, dir = cache_dir, tries = 2, n_col = NULL,
 hagstofa_csv2 <- function(cache_name, url, n_col = NULL, ...) {
   fetch_cached(
     cache_name,
-    \() read_csv2(url, show_col_types = FALSE, ...),
+    \() read_csv2(download_tmp(url), show_col_types = FALSE, ...),
     n_col = n_col
   )
 }

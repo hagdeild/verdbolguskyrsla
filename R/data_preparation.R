@@ -1358,6 +1358,7 @@ run_step("6.0.0 Eurostat HICP", {
     )
 
     resp <- request(url) %>%
+      req_net_limits() %>%
       req_perform() %>%
       resp_body_json()
 
@@ -1749,7 +1750,7 @@ run_step("9.0.0 Gengi", {
       "&Type=xml"
     )
 
-    doc <- GET(path_to_data)
+    doc <- GET(path_to_data, httr::timeout(http_timeout))
 
     xml_1 <- xml2::read_xml(content(doc, "text"))
     xml_2 <- xmlParse(xml_1)
@@ -2899,6 +2900,22 @@ collect_outputs(
   "data/spar.rds"
 ) |>
   safe_write_rds("data/spar.rds")
+
+
+# 16.9.0 STAÐA KEYRSLU ----
+# data/keyrsla.csv: tími keyrslunnar (fyrsta lína) og allt sem fór úrskeiðis.
+# Skráin breytist í hverri keyrslu og er því alltaf committuð.
+# .github/workflows/data-freshness.yml athugar hana daglega og lætur vita
+# (misheppnuð keyrsla á GitHub = tölvupóstur) ef engin keyrsla hefur skilað sér
+# - annars gæti áætlaða verkið verið bilað vikum saman án þess að nokkur taki eftir.
+tryCatch(
+  bind_rows(
+    tibble(time = Sys.time(), level = "KEYRSLA", what = "data_preparation.R", msg = "lokið"),
+    keyrsla_log$events
+  ) |>
+    write_csv("data/keyrsla.csv"),
+  error = function(e) message("\n!!! Gat ekki vistað data/keyrsla.csv: ", conditionMessage(e), "\n")
+)
 
 
 # 17.0.0 GIT PUSH ----

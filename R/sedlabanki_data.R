@@ -48,10 +48,10 @@ si_cached <- function(name, fetch) {
 # Skilar date | value. Hópa og TimeSeriesID má fletta upp með
 #   https://www.sedlabanki.is/xmltimeseries/Default.aspx?GroupID=<n>&DagsFra=...&DagsTil=...&Type=xml
 si_xml_series <- function(id, from = "2007-01-01") {
-  x <- xml2::read_xml(paste0(
+  x <- xml2::read_xml(download_tmp(paste0(
     "https://www.sedlabanki.is/xmltimeseries/Default.aspx?TimeSeriesID=", id,
     "&DagsFra=", from, "&DagsTil=", today(), "&Type=xml"
-  ))
+  )))
   entries <- xml2::xml_find_all(x, ".//Entry")
   tibble(
     date = as.Date(mdy_hms(xml2::xml_text(xml2::xml_find_first(entries, ".//Date")))),
@@ -66,13 +66,12 @@ si_xml_series <- function(id, from = "2007-01-01") {
 # harðkóðuð, ef itemid skyldi breytast.
 si_library_xlsx <- function(key) {
   tr <- request("https://gagnabanki.is/api/translation/is") |>
+    req_net_limits() |>
     req_perform() |>
     resp_body_json()
   url <- tr[[key]]
   if (is.null(url)) stop("Lykill '", key, "' finnst ekki í þýðingarskrá gagnabanki.is")
-  tmp <- tempfile(fileext = ".xlsx")
-  request(url) |> req_perform(path = tmp)
-  tmp
+  download_tmp(url, fileext = ".xlsx")
 }
 
 # Skýrslur á gagnabanki.is sem hafa ekki fasta skrá (lífeyrissjóðir,
@@ -256,6 +255,7 @@ si_almennir_vextir <- function(history_path) {
         "tilkynning-um-drattarvexti-og-vexti-af-peningakrofum-", slug
       )) |>
         req_error(is_error = \(r) FALSE) |>
+        req_net_limits() |>
         req_perform()
       if (resp_status(resp) != 200) next
 
