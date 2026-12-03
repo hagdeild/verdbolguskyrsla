@@ -6,7 +6,10 @@ name: Data freshness
 # mistekst þessi keyrsla - og GitHub sendir tölvupóst. Atriði sem fóru
 # úrskeiðis í síðustu keyrslu birtast sem viðvaranir í yfirliti keyrslunnar.
 #
-# Keyrt kl. 12:00 UTC: VM-ið keyrir kl. 09:01 og ýtir yfirleitt innan hálftíma.
+# Áætlað kl. 12:00 UTC (VM-ið keyrir kl. 09:01 og ýtir innan hálftíma), en
+# GitHub keyrir áætluð verk oft á öðrum tíma (t.d. 09:44). 26 klst. mörkin
+# gefa því aldrei falska viðvörun, hvenær dags sem athugað er, en grípa
+# daginn sem keyrslan brást ef athugað er um hádegi (þá ~27 klst.).
 # Þetta verk birtir ekkert og stöðvar ekki publish.yml.
 
 on:
@@ -21,7 +24,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     env:
-      MAX_AGE_HOURS: 20
+      MAX_AGE_HOURS: 26
     steps:
       - uses: actions/checkout@v4
 
