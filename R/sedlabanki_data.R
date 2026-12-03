@@ -263,6 +263,11 @@ si_almennir_vextir <- function(history_path) {
         resp_body_string(encoding = "UTF-8") |>
         read_html() |>
         html_text2()
+      # sedlabanki.is svarar 200 með tómri "Grein"-síðu fyrir tilkynningu sem er
+      # ekki komin út (t.d. nr-12-2026 fyrir 20. desember). Hún telst þá ekki
+      # til - annars stöðvar stop() hér að neðan allt niðurhalið fyrri hluta
+      # hvers mánaðar.
+      if (!str_detect(txt, "[Vv]extir óverðtryggðra útlána")) next
       rate <- function(label) {
         str_match(txt, paste0(label, "[^0-9]*([0-9]+,[0-9]+)"))[, 2] |>
           str_replace(",", ".") |>
