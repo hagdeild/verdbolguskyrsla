@@ -1,2 +1,3 @@
 time,level,what,msg
-2026-12-16T09:02:47Z,KEYRSLA,data_preparation.R,lokið
+2026-12-17T09:02:43Z,KEYRSLA,data_preparation.R,lokið
+2026-12-17T09:01:56Z,AFRIT,utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-16: Fann enga hausröð með dagsetningum í file1a703ad66acf.xlsx"
