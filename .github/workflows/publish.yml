@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-deploy:
+  build:
     runs-on: ubuntu-latest
     env:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
@@ -31,12 +31,24 @@ jobs:
       - name: Render site
         run: quarto render .
 
-      # New: deploy via Pages artifact (no gh-pages branch)
+      # Deploy via Pages artifact (no gh-pages branch)
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
+  # Deploy runs as its own job (GitHub's recommended Pages layout). When it ran
+  # in the same job right after the upload, deploy-pages sometimes could not
+  # find the artifact yet ("No artifacts named github-pages were found").
+  # A separate job also lets you "Re-run failed jobs" without re-rendering.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
