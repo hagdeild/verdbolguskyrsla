@@ -140,6 +140,51 @@ hagstofa_csv2 <- function(cache_name, url, n_col = NULL, ...) {
   )
 }
 
+# PxWeb API Hagstofu (POST) - skilar ÖLLUM mánuðum töflunnar.
+# Vistuðu fyrirspurnirnar (sq/<guid>) geyma ákveðið mánaðaval og skila því ekki
+# alltaf fyrstu mánuðum töflunnar. Vanti þá byrjar 12 mánaða breytingin of
+# seint og gat myndast í myndritum þar sem eldri röðin endar.
+#   table  slóð töflunnar undir 1_vnv, t.d. "2_undirvisitolur/VIS01300.px"
+#   query  nafngreindur listi: heiti breytu = kóðar sem á að velja. Breytur
+#          sem ekki eru nefndar (þ.m.t. Mánuður) koma í heild sinni.
+#   lidir  heiti liðanna sem beðið er um, eins og þau standa fremst í heiti
+#          stuðlanna í svarinu, t.d. c("Vísitala", "Vægi, %").
+# Svarið er breitt ("<liður> <flokkur>") en er snúið í langt form:
+#   date (t.d. "2025M01") | flokkur | einn stuðull á hvern lið.
+# Tölurnar eru í réttum kvarða (103.6), en read_csv2 í hagstofa_csv2() les
+# sömu tölu úr vistaðri fyrirspurn sem 1036.
+hagstofa_api <- function(cache_name, table, query, lidir = "Vísitala") {
+  fetch_cached(
+    cache_name,
+    \() {
+      request(paste0(
+        "https://px.hagstofa.is/pxis/api/v1/is/Efnahagur/visitolur/1_vnv/",
+        table
+      )) |>
+        req_body_json(list(
+          query = unname(imap(query, \(kodar, breyta) list(
+            code = breyta,
+            selection = list(filter = "item", values = as.list(kodar))
+          ))),
+          response = list(format = "csv")
+        )) |>
+        req_timeout(120) |>
+        req_perform() |>
+        resp_body_string(encoding = "UTF-8") |>
+        I() |>
+        read_csv(na = ".", show_col_types = FALSE) |>
+        rename(date = 1) |>
+        pivot_longer(
+          cols = -date,
+          names_to = c(".value", "flokkur"),
+          names_pattern = paste0("^(", paste(lidir, collapse = "|"), ") (.*)$")
+        ) |>
+        select(date, flokkur, all_of(lidir))
+    },
+    n_col = 2 + length(lidir)
+  )
+}
+
 
 # 2.0.0 KAFLAR ----
 

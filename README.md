@@ -2,7 +2,7 @@
 
 A daily inflation-monitoring dashboard for **VR** (Iceland's largest trade union). It collects
 official Icelandic and international price and interest-rate data, computes inflation breakdowns
-and a short-term inflation forecast, and publishes an interactive 14-page report (the
+and a short-term inflation forecast, and publishes an interactive 13-page report (the
 *verðbólguskýrsla*) to GitHub Pages.
 
 > This project is written in **R** (data pipeline) and **Quarto** (the report). This README
@@ -109,11 +109,11 @@ Every data source, where it lives, and whether it's automated or manual.
 
 | Source | What | Access | Owner / where |
 |--------|------|--------|---------------|
-| **Hagstofa Íslands** (Statistics Iceland) | CPI and all its components, weights, core indices, housing, food | ~18 PXWeb "saved query" CSV URLs (`px.hagstofa.is/pxis/sq/<guid>`) read directly | Statistics Iceland. Full GUID list in [pipeline.md §4](docs/pipeline.md#4-rdata_preparationr--the-core-pipeline). |
+| **Hagstofa Íslands** (Statistics Iceland) | CPI and all its components, weights, core indices, housing, food | 14 PXWeb "saved query" CSV URLs (`px.hagstofa.is/pxis/sq/<guid>`) read directly, plus the PxWeb API (`px.hagstofa.is/pxis/api/v1/...`) where every month is needed | Statistics Iceland. Full GUID list in [pipeline.md §4](docs/pipeline.md#4-rdata_preparationr--the-core-pipeline). |
 | **Eurostat** | HICP (harmonised inflation) for IS, DK, NO, FI, SE, Euro area | JSON API (`prc_hicp_minr`), built by hand with `httr2` | Eurostat |
 | **Seðlabanki Íslands** (Central Bank) | EUR, USD, and trade-weighted exchange rates | XML time-series feed (`sedlabanki.is/xmltimeseries`) | Central Bank of Iceland |
-| **cbrates.com** | Central-bank policy rates by country | Static HTML scrape | cbrates.com (third-party) |
-| **BIS** | CPI inflation by country (international comparison) | SDMX REST API (`WS_LONG_CPI`) | Bank for International Settlements |
+| **Central banks** (ECB, BoE, Fed, BoC, NBP, Riksbank, SNB, Norges Bank, Nationalbanken) | Policy rates by country | Open APIs and files | Each central bank |
+| **BIS** | CPI inflation by country; policy rates as backup | Bulk CSV files (`WS_LONG_CPI`, `WS_CBPOL`) | Bank for International Settlements |
 | **OECD** | 10-year government bond yields by country | SDMX REST API (`DF_FINMARK`, `IRLT`) | OECD |
 
 Frequency: the scripts run **daily**, but the underlying series are mostly **monthly** (CPI is
@@ -174,7 +174,10 @@ GitHub render never scrapes anything.**
 |------|---------------|
 | [R/althjodleg_data.R](R/althjodleg_data.R) | **Entry point 1** (16:00): scrape international policy rates, inflation, 10y yields → `data/altjodlegar.csv`. |
 | [R/data_preparation.R](R/data_preparation.R) | **Entry point 2** (09:01): pull all CPI/HICP/FX data, read the manual workbook, compute every dashboard table, fit the forecast → `data/final_data.rds` + `data/spar.rds`, then auto-commit & push. |
-| [index.qmd](index.qmd) | **The dashboard.** Renders the 14-page report from the two `.rds` files. No network, no secrets at render time. |
+| [index.qmd](index.qmd) | **The dashboard.** Renders the 13-page report from the two `.rds` files. No network, no secrets at render time. |
+| [R/flokkaskyringar.R](R/flokkaskyringar.R) | Texts for the tooltips that show what each category contains. |
+| [R/dashboard_ui.R](R/dashboard_ui.R) | Presentation helpers sourced by `index.qmd` (cards, line charts, bar tables, colours). |
+| [assets/](assets/) | Stylesheet, page behaviour (menu, switches, tooltips, downloads), sidebar, logo and font. |
 | [R/schedule.R](R/schedule.R) | One-off: registers the two Task Scheduler jobs. |
 | [R/get_univar_function.R](R/get_univar_function.R) | Standalone forecasting engine (ARIMA/ETS/TBATS/THIEF/STL ensemble). **Not used by the daily pipeline** — the live forecast is a simpler inline model. |
 | [R/retune_forecast.R](R/retune_forecast.R) | Manual model-selection tool (uses the private `vrmodel` package). |
@@ -226,7 +229,7 @@ image. **If `index.qmd` ever uses a package not in that list, the CI render fail
 | `GITHUB_TOKEN` | `build-image.yml` (push to GHCR) | Auto-provided by GitHub. |
 | `FRED_API_KEY` | set in `publish.yml` | **No — red herring.** `fredr` is loaded but never called anywhere. No FRED key is actually required. See [gotchas §8](docs/gotchas.md#8-the-fred_api_key-red-herring). |
 
-No other API keys: Hagstofa, Eurostat, the Central Bank feed, cbrates, BIS and OECD are all
+No other API keys: Hagstofa, Eurostat, the central banks, BIS and OECD are all
 accessed unauthenticated.
 
 ### Scheduled jobs
@@ -260,7 +263,7 @@ The highlights:
   reorder or leave gaps**, or charts silently shift.
 - **Calendar landmines:** the forecast anchor months (`"2026-08-01"`), a temporary VAT adjustment
   gated on `month == April`, and hardcoded prose/dates in `index.qmd` (oil price "15. apríl 2026",
-  August-2026 labels, school-meals shading, y-axis caps at 11%) **go stale silently** and need
+  `kjara_manudur` = August 2026, school-meals shading) **go stale silently** and need
   manual bumping.
 - **The auto git push can wedge the repo** on a rebase/stash conflict; if pushes stop, run
   `git status` and clear any in-progress rebase.

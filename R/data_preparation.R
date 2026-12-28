@@ -408,7 +408,7 @@ run_step("2.3.2 Eðli og uppruni - ný útgáfa", {
   # Stuðlar sem fyrirspurnin skilar (4 talsins, í þessari röð):
   #   1 "Mánuður"          -> date     t.d. "2025M01"
   #   2 "Útgjaldaflokkur"  -> flokkur  sjá lista að neðan
-  #   3 "Vísitala"         -> value    TÍFÖLDUÐ (þ.a.l. value / 10)
+  #   3 "Vísitala"         -> value    tölugildi (réttur kvarði)
   #   4 "Vægi, %"          -> weight   NOTAÐ ÓBREYTT hér (ekki deilt með 1000 eins
   #                                    og í eldri töflunni - vogirnar eru aðeins
   #                                    notaðar sem hlutfallslegar þyngdir í
@@ -441,19 +441,19 @@ run_step("2.3.2 Eðli og uppruni - ný útgáfa", {
   #   "Kjarnavisitala_2  (Kjarnavísitala 1 án opinberrar þjónustu)"
   #   "Kjarnavisitala_4 (kjarnavísitala 2 án reiknaðrar húsaleigu)"
   #   "Kjarnavisitala_5 (VNV án orku og matvöru)"
-  # (auk hausleifar-línu með gildinu "Útgjaldaflokkur", fellur í drop_na)
-  edli_og_uppruna_new_raw_tbl <- hagstofa_csv2(
-    "hagstofa_edli_og_uppruna",
-    "https://px.hagstofa.is:443/pxis/sq/53b28474-c147-41d6-b16e-a46605ac8626",
-    n_col = 4,
-    na = "."
+  #
+  # ATH. sótt úr PxWeb API-inu en EKKI vistaðri fyrirspurn (sq/53b28474-...):
+  # hún skilaði aðeins mánuðum frá 2025M06, svo jan-maí 2026 vantaði í myndina.
+  # Flokkar eru valdir eftir HEITI að neðan en ekki kóða, því kóðar og heiti
+  # stemma ekki í lýsigögnum töflunnar (kóðinn "2b" ber þar heitið "2a-i ...").
+  edli_og_uppruna_new_raw_tbl <- hagstofa_api(
+    "hagstofa_edli_og_uppruna_api",
+    "3_greiningarvisitolur/VIS01101.px",
+    query = list("Liður" = c("index", "breakdown")),
+    lidir = c("Vísitala", "Vægi, %")
   ) |>
     drop_na() |>
     set_names("date", "flokkur", "value", "weight") %>%
-    mutate(
-      value = value / 10
-      #weight = weight / 1000
-    ) %>%
     mutate(
       date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7))
     ) %>%
@@ -826,6 +826,9 @@ run_step("3.2.0 Waterfall - vogir", {
     mutate(vog = as.numeric(vog), vog = vog / 10000) |>
     arrange(date, undirflokkur)
 
+  # Haldið til haga með útgáfumánuði fyrir froop (kafli 5.2.0)
+  vogir_utgafa_new_tbl <- undirflokkar_vogir_new_raw_tbl
+
   # Vogir sem eru gefnar út í desember 2025 GILDA FYRIR árið 2026. Hér er
   # dagsetningunni því ýtt fram um einn mánuð (des 2025 -> jan 2026) og síðan
   # fyllt niður á alla mánuði ársins með crossing() + fill(.direction = "down"),
@@ -1040,8 +1043,7 @@ run_step("5.0.0 FROOPP-kóðar", {
   # breyttist:
   #   froopp_old = ECOICOP 1 -> paraður við eldri Hagstofu-töfluna (VIS01304)
   #   froopp_new = ECOICOP 2 -> paraður við nýju töfluna (VIS01300)
-  # "CP" forskeytið er fjarlægt svo kóðarnir séu berir tölustafir og passi við
-  # númerin sem parse_number() les úr heitum Hagstofu-flokkanna.
+  # "CP" forskeytið er fjarlægt svo eftir standi berir kóðar.
   options(hicp.coicop.prefix = "CP")
 
   options(hicp.coicop.version = "ecoicop1.hicp")
@@ -1049,6 +1051,78 @@ run_step("5.0.0 FROOPP-kóðar", {
 
   options(hicp.coicop.version = "ecoicop2.hicp")
   froopp_new <- str_remove(spec.agg("FROOPP")$FROOPP, "CP")
+
+  # ATH. kóðar eru bornir saman sem TEXTI ("01111"), aldrei sem tala: talan
+  # 1111 er bæði "01111 Hrísgrjón" og "1111". Áður var parse_number() notað hér
+  # og þá féllu matvara og eldsneyti út úr "Keypt oft".
+
+  # Eldri flokkun: fimm stafa kóðar Hagstofu eru séríslenskir (01112 er "Brauð"
+  # hjá Hagstofu en hveiti í ECOICOP) og því er aðeins borið saman á FJÓRUM
+  # stöfum. Í þessum flokkum er aðeins hluti á FROOPP-listanum og eftirtaldir
+  # undirflokkar eiga þar ekki heima:
+  #   07242 Bifreiðaskoðun, 0941x íþróttaiðkun/námskeið/heilsurækt (listinn
+  #   nær aðeins til aðgangs að viðburðum), 09423 Sjónvarp og útvarp,
+  #   09429 Önnur menningarmál
+  froopp_old <- unique(str_sub(froopp_old, 1, 4))
+  ekki_froopp_old <- c("07242", "0941", "09423", "09429")
+
+  # Ný flokkun: kóðar Hagstofu fylgja ECOICOP 2. Þar sem Hagstofan birtir aðeins
+  # fjóra stafi en listinn fimm er flokkurinn tekinn með, nema þar sem aðeins
+  # einn af þremur undirflokkum er á listanum:
+  #   0612 Lækningavörur, 0946 Þjónusta tengd afþreyingu og íþróttum
+  ekki_froopp_new <- c("0612", "0946")
+
+  # Er flokkurinn `kodi` á listanum? Satt ef hann er á listanum, undir flokki á
+  # listanum eða yfirflokkur flokks á listanum, og ekki undir undantekningu.
+  er_froopp <- function(kodi, listi, undantekningar) {
+    undir <- \(a, b) map_lgl(a, \(x) any(startsWith(x, b)))
+    yfir <- \(a, b) map_lgl(a, \(x) any(startsWith(b, x)))
+    (undir(kodi, listi) | yfir(kodi, listi)) & !undir(kodi, undantekningar)
+  }
+
+  # Botnflokkar: kóðar sem enginn annar kóði byrjar á. Án þessa teldust
+  # yfirflokkar og undirflokkar þeirra báðir með.
+  botnflokkar <- function(kodi) {
+    kodi[!map_lgl(kodi, \(x) any(startsWith(kodi, x) & kodi != x))]
+  }
+
+  # Keðjuð Laspeyres-vísitala, sama aðferð og í vísitölu neysluverðs: vogir sem
+  # gefnar eru út í mánuði m gilda frá næsta mánuði og þar til nýjar taka við, og
+  # verðbreyting hvers flokks er mæld frá mánuði m.
+  #   visitolur  date | kodi | visitala
+  #   vogir      date (útgáfumánuður) | kodi | vog
+  #   velja      fall sem tekur kóða og skilar TRUE fyrir þá sem á að nota
+  # Skilar date | index þar sem fyrsti útgáfumánuðurinn er 100.
+  # Prófun: með öllum flokkum (velja = \(k) TRUE) víkur 12 mánaða breytingin að
+  # meðaltali um 0,07 prósentustig frá birtri verðbólgu 2021M12-2026M12.
+  kedjuvisitala <- function(visitolur, vogir, velja) {
+    timabil <- sort(unique(vogir$date))
+    upphaf <- 100
+    ut <- tibble(date = timabil[1], index = 100)
+    for (i in seq_along(timabil)) {
+      grunnur <- visitolur |>
+        filter(date == timabil[i], !is.na(visitala)) |>
+        select(kodi, grunngildi = visitala)
+      karfa <- vogir |>
+        filter(date == timabil[i], vog > 0) |>
+        select(kodi, vog) |>
+        inner_join(grunnur, by = "kodi") |>
+        filter(kodi %in% botnflokkar(kodi)) |>
+        filter(velja(kodi))
+      bil <- visitolur |>
+        filter(date > timabil[i], !is.na(visitala)) |>
+        filter(i == length(timabil) | date <= timabil[i + 1]) |>
+        inner_join(karfa, by = "kodi") |>
+        group_by(date) |>
+        summarise(index = upphaf * sum(vog * visitala / grunngildi) / sum(vog)) |>
+        arrange(date)
+      # Vogir komnar en engin mæling enn eftir útgáfumánuðinn
+      if (nrow(bil) == 0) next
+      upphaf <- last(bil$index)
+      ut <- bind_rows(ut, bil)
+    }
+    ut
+  }
 })
 
 # 5.1.0 Eldri flokkun ----
@@ -1119,93 +1193,27 @@ run_step("5.1.0 Froop - eldri", {
     mutate(vog = as.numeric(vog), vog = vog / 10000)
 
 
-  vnv_vogir_old_tbl <- undirflokkar_raw_old_tbl %>%
-    drop_na(visitala) %>%
-    left_join(undirflokkar_vogir_old_raw_tbl) %>%
-    group_by(undirflokkur) %>%
-    fill(vog, .direction = "down") %>%
-    drop_na(vog) %>%
-    ungroup()
+  # Kóði flokks er textinn fremst í heitinu ("01112 Brauð" -> "01112").
+  # "Vísitala neysluverðs" hefur engan kóða og fellur út.
+  visitolur_old_tbl <- undirflokkar_raw_old_tbl |>
+    transmute(date, kodi = str_extract(undirflokkur, "^\\d+"), visitala = as.numeric(visitala)) |>
+    drop_na()
 
+  vogir_old_tbl <- undirflokkar_vogir_old_raw_tbl |>
+    transmute(date, kodi = str_extract(undirflokkur, "^\\d+"), vog) |>
+    filter(date >= min(visitolur_old_tbl$date), date < max(visitolur_old_tbl$date)) |>
+    drop_na()
 
-  # Bý til númer flokks
-  # Númerið er núllfyllt upp í FJÓRA stafi ("7" -> "0007", "011" -> "0011") því
-  # svo eru FROOPP-kóðarnir úr hicp-pakkanum sniðnir. "Vísitala neysluverðs"
-  # hefur ekkert númer og fær "0000" (og dettur út í filter, enda ekki í listanum).
-  # Síðan: vogir endurskalaðar svo þær summi í 1 innan FROOPP-mengisins, og
-  # vísitalan reiknuð sem vegin summa undirvísitalna.
-  froop_old_tbl <- vnv_vogir_old_tbl %>%
-    # Númer flokka
-    mutate(
-      numer_flokks = parse_number(undirflokkur),
-      numer_flokks = case_when(
-        is.na(numer_flokks) ~ "0000",
-        nchar(numer_flokks) == 3 ~ paste0("0", numer_flokks),
-        nchar(numer_flokks) == 2 ~ paste0("00", numer_flokks),
-        nchar(numer_flokks) == 1 ~ paste0("000", numer_flokks),
-        TRUE ~ as.character(numer_flokks)
-      )
-    ) %>%
-    filter(numer_flokks %in% froopp_old) %>%
-    # Vogir
-    group_by(date) %>%
-    mutate(vog = vog / sum(vog)) %>%
-    ungroup() %>%
-
-    # Froop vísitala
-    mutate(
-      visitala = as.numeric(visitala),
-      impact = visitala * vog
-    ) %>%
-    group_by(date) %>%
-    summarise(froop = sum(impact)) %>%
-    mutate(infl = froop / lag(froop, 12) - 1) %>%
-    drop_na() %>%
-    select(date, infl, froop) %>%
-    set_names("date", "froop", "froop_index")
-
-
-  # Sama útreikningur en fyrir MÓTMENGIÐ (!numer_flokks %in% froopp_old), þ.e.
-  # allt sem telst EKKI til tíðra útgjalda úr eigin vasa.
-  non_froop_old_tbl <- vnv_vogir_old_tbl %>%
-    # Númer flokka
-    mutate(
-      numer_flokks = parse_number(undirflokkur),
-      numer_flokks = case_when(
-        is.na(numer_flokks) ~ "0000",
-        nchar(numer_flokks) == 3 ~ paste0("0", numer_flokks),
-        nchar(numer_flokks) == 2 ~ paste0("00", numer_flokks),
-        nchar(numer_flokks) == 1 ~ paste0("000", numer_flokks),
-        TRUE ~ as.character(numer_flokks)
-      )
-    ) %>%
-    filter(!numer_flokks %in% froopp_old) %>%
-    # Vogir
-    group_by(date) %>%
-    mutate(vog = vog / sum(vog)) %>%
-    ungroup() %>%
-
-    # Froop vísitala
-    mutate(
-      visitala = as.numeric(visitala),
-      impact = visitala * vog
-    ) %>%
-    group_by(date) %>%
-    summarise(index = sum(impact)) %>%
-    mutate(infl = index / lag(index, 12) - 1) %>%
-    drop_na() %>%
-    select(date, infl, index) %>%
-    set_names("date", "non_froop", "non_froop_index")
-
-  # skeiti við vnv
-  froop_old_tbl <- froop_old_tbl %>%
-    left_join(non_froop_old_tbl) %>%
+  # "Keypt oft" og MÓTMENGIÐ, þ.e. allt sem telst EKKI til tíðra útgjalda.
+  # Hver botnflokkur er í öðrum hvorum hópnum, aldrei báðum.
+  oft_old <- \(k) er_froopp(k, froopp_old, ekki_froopp_old)
+  froop_old_tbl <- kedjuvisitala(visitolur_old_tbl, vogir_old_tbl, oft_old) |>
+    rename(froop_index = index) |>
     left_join(
-      vnv_tbl %>%
-        filter(flokkur == "Verðbólga") %>%
-        select(date, verdbolga, visitala)
-    ) |>
-    filter(date >= date_from)
+      kedjuvisitala(visitolur_old_tbl, vogir_old_tbl, \(k) !oft_old(k)) |>
+        rename(non_froop_index = index),
+      by = "date"
+    )
 })
 
 # 5.2.0 ný flokkun ----
@@ -1213,100 +1221,66 @@ run_step("5.1.0 Froop - eldri", {
 run_step("5.2.0 Froop - ný flokkun", {
   print("froop - ný útgáfa")
 
-  vnv_vogir_tbl <- undirflokkar_raw_new_tbl %>%
-    drop_na(visitala) %>%
-    left_join(undirflokkar_vogir_new_raw_tbl) %>%
-    group_by(undirflokkur) %>%
-    fill(vog, .direction = "down") %>%
-    drop_na(vog) %>%
-    ungroup()
-
-
-  # Bý til númer flokks
-  froop_tbl <- vnv_vogir_tbl %>%
-    # Númer flokka
-    mutate(
-      numer_flokks = parse_number(undirflokkur),
-      numer_flokks = case_when(
-        is.na(numer_flokks) ~ "0000",
-        nchar(numer_flokks) == 3 ~ paste0("0", numer_flokks),
-        nchar(numer_flokks) == 2 ~ paste0("00", numer_flokks),
-        nchar(numer_flokks) == 1 ~ paste0("000", numer_flokks),
-        TRUE ~ as.character(numer_flokks)
-      )
-    ) %>%
-    filter(numer_flokks %in% froopp_new) %>%
-    # Vogir
-    group_by(date) %>%
-    mutate(vog = vog / sum(vog)) %>%
-    ungroup() %>%
-
-    # Froop vísitala
-    mutate(
-      visitala = as.numeric(visitala),
-      impact = visitala * vog
-    ) %>%
-    group_by(date) %>%
-    summarise(froop = sum(impact)) %>%
-    mutate(infl = froop / lag(froop, 12) - 1) %>%
-    drop_na() %>%
-    select(date, infl, froop) %>%
-    set_names("date", "froop", "froop_index")
-
-
-  non_froop_tbl <- vnv_vogir_tbl %>%
-    # Númer flokka
-    mutate(
-      numer_flokks = parse_number(undirflokkur),
-      numer_flokks = case_when(
-        is.na(numer_flokks) ~ "0000",
-        nchar(numer_flokks) == 3 ~ paste0("0", numer_flokks),
-        nchar(numer_flokks) == 2 ~ paste0("00", numer_flokks),
-        nchar(numer_flokks) == 1 ~ paste0("000", numer_flokks),
-        TRUE ~ as.character(numer_flokks)
-      )
-    ) %>%
-    filter(!numer_flokks %in% froopp_new) %>%
-    # Vogir
-    group_by(date) %>%
-    mutate(vog = vog / sum(vog)) %>%
-    ungroup() %>%
-
-    # Froop vísitala
-    mutate(
-      visitala = as.numeric(visitala),
-      impact = visitala * vog
-    ) %>%
-    group_by(date) %>%
-    summarise(index = sum(impact)) %>%
-    mutate(infl = index / lag(index, 12) - 1) %>%
-    drop_na() %>%
-    select(date, infl, index) %>%
-    set_names("date", "non_froop", "non_froop_index")
-
-
-  # Skeiti við vnv ----
-  print("Froop - bæti vnv við")
-  froop_tbl <- froop_tbl %>%
-    left_join(non_froop_tbl) %>%
-    left_join(
-      vnv_tbl %>%
-        filter(flokkur == "Verðbólga") %>%
-        select(date, verdbolga, visitala)
+  # PX-tafla: VIS01300, allar undirvísitölur. Sótt úr API-inu svo desember 2025,
+  # viðmiðunarmánuður fyrstu voganna, sé alltaf með (sjá hagstofa_api()).
+  visitolur_new_tbl <- hagstofa_api(
+    "hagstofa_froop_visitolur_api",
+    "2_undirvisitolur/VIS01300.px",
+    query = list("Liður" = "index")
+  ) |>
+    set_names("date", "undirflokkur", "visitala") |>
+    transmute(
+      date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7)),
+      kodi = str_extract(undirflokkur, "^\\d+"),
+      visitala
     ) |>
-    filter(date >= date_from)
+    drop_na()
+
+  # Vogir með útgáfumánuði (desember 2025 o.s.frv.), sjá kafla 3.2.0
+  vogir_new_tbl <- vogir_utgafa_new_tbl |>
+    transmute(date, kodi = str_extract(undirflokkur, "^\\d+"), vog) |>
+    filter(date >= as.Date(new_coicop_date_from) %m-% months(1)) |>
+    drop_na()
+
+  oft_new <- \(k) er_froopp(k, froopp_new, ekki_froopp_new)
+  froop_tbl <- kedjuvisitala(visitolur_new_tbl, vogir_new_tbl, oft_new) |>
+    rename(froop_index = index) |>
+    left_join(
+      kedjuvisitala(visitolur_new_tbl, vogir_new_tbl, \(k) !oft_new(k)) |>
+        rename(non_froop_index = index),
+      by = "date"
+    )
 })
 
 
 # 5.3.0 Sameina eldri og nýrri ----
 run_step("5.3.0 Froop - sameina", {
+  # Raðirnar eru KEÐJAÐAR í desember 2025: nýja röðin byrjar í 100 þar og eldri
+  # röðin er færð á sama grunn. 12 mánaða breytingin er svo reiknuð af keðjuðu
+  # röðinni og nær því óslitin yfir skiptin á flokkunarkerfi.
   # Niðurstaða: date | froop | froop_index | non_froop | non_froop_index |
-  #             verdbolga | visitala
-  # ATH. hér er einfaldlega bind_rows() án þess að skera á dagsetningu (ólíkt
-  # 2.3.3), því raðirnar tvær skarast ekki - eldri taflan (VIS01304) endar þar
-  # sem sú nýja (VIS01300) tekur við.
+  #             verdbolga | visitala      (vísitölur: desember 2025 = 100)
+  tenging <- min(froop_tbl$date)
+  stopifnot(sum(froop_old_tbl$date == tenging) == 1)
+
   froop_final_tbl <- froop_old_tbl |>
-    bind_rows(froop_tbl)
+    filter(date <= tenging) |>
+    mutate(across(-date, \(x) 100 * x / x[date == tenging])) |>
+    bind_rows(froop_tbl |> filter(date > tenging)) |>
+    arrange(date) |>
+    mutate(
+      froop = froop_index / lag(froop_index, 12) - 1,
+      non_froop = non_froop_index / lag(non_froop_index, 12) - 1
+    ) |>
+    select(date, froop, froop_index, non_froop, non_froop_index) |>
+    left_join(
+      vnv_tbl |>
+        filter(flokkur == "Verðbólga") |>
+        select(date, verdbolga, visitala),
+      by = "date"
+    ) |>
+    filter(date >= date_from) |>
+    drop_na()
 })
 
 
@@ -1560,16 +1534,24 @@ run_step("7.2.0 Húsnæðisverð - nýrri", {
   # ATH. þriðji stuðullinn heitir "Vísitala" hér en "Vísitala neysluverðs" í
   # eldri töflunni að ofan - það skiptir ekki máli því set_names() yfirskrifar
   # heitin eftir STÖÐU, en er gott að vita ef þú berð töflurnar saman í vafra.
-  hus_tbl <- hagstofa_csv2(
-    "hagstofa_husnaedi",
-    "https://px.hagstofa.is:443/pxis/sq/629d82e1-97f9-48ee-8432-1c4644462186",
-    n_col = 3
+  #
+  # ATH. sótt úr PxWeb API-inu en EKKI vistaðri fyrirspurn (sq/629d82e1-...):
+  # hún skilaði aðeins mánuðum frá 2025M07, svo jan-jún 2026 vantaði í myndina.
+  hus_tbl <- hagstofa_api(
+    "hagstofa_husnaedi_api",
+    "2_undirvisitolur/VIS01300.px",
+    query = list(
+      "Liður" = "index",
+      "Undirvísitala" = c("CP041", "CP042", "CP043", "CP044", "CP045")
+    )
   )
 
   hus_unnid_tbl <- hus_tbl %>%
-    mutate(Undirvísitala = str_remove(Undirvísitala, "^\\d+\\s*")) %>%
     set_names("date", "lidur", "visitala") %>%
     mutate(
+      lidur = str_remove(lidur, "^\\d+\\s*"),
+      # Sami kvarði og í eldri röðinni, sem read_csv2 les tífaldaða
+      visitala = visitala * 10,
       date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7))
     ) %>%
     arrange(date, lidur) %>%
@@ -2273,6 +2255,38 @@ run_step("12.0.0 Top 10 listinn", {
 })
 
 
+run_step("12.1.0 Innihald flokka", {
+  # Allt COICOP-tréð með vægi og 12 mánaða breytingu í nýjasta mánuði. index.qmd
+  # notar töfluna til að sýna hvað er í hverjum flokki þegar bent er á hann (sjá
+  # R/flokkaskyringar.R). Númerinu er haldið (öfugt við aðrar töflur hér) því
+  # það segir til um hvaða flokkur er undir hverjum: "072" -> "0722" -> "07222".
+  #
+  # PX-tafla: VIS01300, sama og í 12.0.0, en með vægi.
+  # Niðurstaða: date | kodi | flokkur | vaegi (0-1) | infl_12m
+  # infl_12m er NA þar sem flokkur á sér ekki 12 mánaða sögu.
+  innihald_flokka_tbl <- hagstofa_api(
+    "hagstofa_innihald_flokka_api",
+    "2_undirvisitolur/VIS01300.px",
+    query = list("Liður" = c("index", "breakdown")),
+    lidir = c("Vísitala", "Vægi, %")
+  ) |>
+    set_names("date", "flokkur", "visitala", "vaegi") |>
+    mutate(
+      date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7)),
+      kodi = str_extract(flokkur, "^\\d+"),
+      flokkur = str_remove(flokkur, "^\\d+\\s+"),
+      vaegi = vaegi / 100
+    ) |>
+    filter(!is.na(kodi)) |>
+    arrange(kodi, date) |>
+    group_by(kodi) |>
+    mutate(infl_12m = visitala / lag(visitala, 12) - 1) |>
+    ungroup() |>
+    filter(date == max(date), !is.na(vaegi)) |>
+    select(date, kodi, flokkur, vaegi, infl_12m)
+})
+
+
 # 13.0.0 UMFANG VERÐHÆKKANA ----
 
 run_step("13.1.0 Hitakort - eldri", {
@@ -2541,6 +2555,23 @@ run_step("14.0.0 Alþjóðlegur samanburður", {
   # EKKI Hagstofa - staðbundin CSV-skrá sem er búin til annars staðar
   # (sjá R/althjodleg_data.R og R/scrape_trading_econoimcs.R).
   altjodlegar_upplysingar_tbl <- read_csv("data/altjodlegar.csv")
+
+  # Ísland: nýjasta mæling Hagstofunnar, sama tala og annars staðar í
+  # skýrslunni. Alþjóðlegu gagnasöfnin eru um mánuði á eftir henni.
+  vnv_nyjast <- vnv_tbl |>
+    filter(flokkur == "Verðbólga") |>
+    slice_max(date, n = 1)
+  stopifnot(nrow(vnv_nyjast) == 1)
+
+  altjodlegar_upplysingar_tbl <- altjodlegar_upplysingar_tbl |>
+    mutate(
+      cpi_yoy = if_else(country == "Ísland", vnv_nyjast$verdbolga, cpi_yoy),
+      real_policy_rate = (1 + rate_numeric) / (1 + cpi_yoy) - 1
+    )
+  if ("cpi_date" %in% names(altjodlegar_upplysingar_tbl)) {
+    altjodlegar_upplysingar_tbl <- altjodlegar_upplysingar_tbl |>
+      mutate(cpi_date = if_else(country == "Ísland", vnv_nyjast$date, cpi_date))
+  }
 })
 
 
@@ -2562,11 +2593,17 @@ run_step("15.0.0 Matarverð - undirflokkar", {
   #                                   "0113 Fiskur og annað sjávarfang"
   #                                   ... o.s.frv. undir 011 Matur
   #   3 "Vísitala"      -> value    tölugildi (breytist í 12m breytingu að neðan)
+  #
+  # ATH. sótt úr PxWeb API-inu en EKKI vistaðri fyrirspurn (sq/68f399fb-...):
+  # hún skilaði aðeins mánuðum frá 2025M07, svo jan-jún 2026 vantaði.
   matur_3ja_stafa_tbl <-
-    hagstofa_csv2(
-      "hagstofa_matur_3ja_stafa",
-      "https://px.hagstofa.is:443/pxis/sq/68f399fb-89b2-4322-a7a7-7578e786e30c",
-      n_col = 3
+    hagstofa_api(
+      "hagstofa_matur_3ja_stafa_api",
+      "2_undirvisitolur/VIS01300.px",
+      query = list(
+        "Liður" = "index",
+        "Undirvísitala" = paste0("CP011", 1:9)
+      )
     ) |>
     set_names("date", "flokkur", "value") |>
     mutate(
@@ -2588,28 +2625,60 @@ run_step("15.0.0 Matarverð - uppruni", {
   #
   # Stuðlar sem fyrirspurnin skilar (3 talsins, í þessari röð):
   #   1 "Mánuður"         -> date     t.d. "2025M01"
-  #   2 "Útgjaldaflokkur" -> flokkur  þrír liðir:
+  #   2 "Útgjaldaflokkur" -> flokkur  fjórir liðir ("3 Dagvörur" og):
   #                                     "2a-i  Innlendur matur og drykkir"
   #                                     "2b-i  Innfluttur matur og drykkir"
   #                                     "2c-i  Matur og drykkir í blönduðum flokkum"
-  #   3 "Vísitala"        -> value    tölugildi (réttur kvarði, EKKI tífaldað
-  #                                   ólíkt fyrirspurninni í 2.3.2)
+  #   3 "Vísitala"        -> value    tölugildi (réttur kvarði)
   #
   # ATH. hér er kóðinn ("2a-i") strípaður af með "^[^ ]+\\s+" (allt fram að
   # fyrsta bili) en ekki "^\\d+\\s+" eins og annars staðar, því þessir kóðar
   # innihalda bókstafi og bandstrik.
+  #
+  # ATH. sótt úr PxWeb API-inu en EKKI vistaðri fyrirspurn (sq/e0e6a6af-...):
+  # hún skilaði aðeins mánuðum frá 2025M06, svo jan-maí 2026 vantaði. Liðirnir
+  # eru valdir eftir HEITI, ekki kóða (sjá 2.3.2).
   matur_uppruni_tbl <-
-    hagstofa_csv2(
-      "hagstofa_matur_uppruni",
-      "https://px.hagstofa.is:443/pxis/sq/e0e6a6af-0f1f-487e-9a7e-69c8c5a52ce6",
-      n_col = 3,
-      na = "."
+    hagstofa_api(
+      "hagstofa_matur_uppruni_api",
+      "3_greiningarvisitolur/VIS01101.px",
+      query = list("Liður" = "index")
     ) |>
     set_names("date", "flokkur", "value") |>
+    filter(str_detect(flokkur, "^(2a-i|2b-i|2c-i|3 Dagvörur)( |$)")) |>
     mutate(
       date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7)),
       flokkur = str_remove(flokkur, "^[^ ]+\\s+")
     )
+
+  # "Dagvörur" hefjast ekki fyrr en 2025M12 (= 100) í nýju töflunni, svo 12
+  # mánaða breytingin fengist fyrst í desember 2026. Sama röð heitir "Dagvara" í
+  # eldri töflunni VIS01102 (1997-2025). Hún er færð á sama grunn (desember
+  # 2025 = 100) og notuð fram að þeim mánuði.
+  dagvara_old_tbl <-
+    hagstofa_api(
+      "hagstofa_dagvara_eldri_api",
+      "4_eldraefni/VIS01102.px",
+      query = list("Liður" = "index_B2008", "Útgjaldaflokkur" = "groceries"),
+      lidir = "Vísitala, janúar 2008 = 100"
+    ) |>
+    set_names("date", "flokkur", "value") |>
+    mutate(
+      date = make_date(str_sub(date, 1, 4), str_sub(date, 6, 7)),
+      flokkur = "Dagvörur"
+    ) |>
+    drop_na()
+
+  tenging <- as.Date(new_coicop_date_from) %m-% months(1)
+  stopifnot(sum(dagvara_old_tbl$date == tenging) == 1)
+
+  matur_uppruni_tbl <- bind_rows(
+    dagvara_old_tbl |>
+      mutate(value = 100 * value / value[date == tenging]) |>
+      filter(date >= min(matur_uppruni_tbl$date), date < tenging),
+    matur_uppruni_tbl |> filter(flokkur != "Dagvörur" | date >= tenging)
+  ) |>
+    arrange(date)
 
   matur_uppruni_tbl <- matur_uppruni_tbl |>
     group_by(flokkur) |>
@@ -2671,6 +2740,9 @@ final_outputs <- c(
   botn_12m = "botn_12m_tbl",
   top_1m = "top_1m_tbl",
   top_12m = "top_12m_tbl",
+
+  # Innihald flokka (ábendingar á mælaborðinu)
+  innihald_flokka = "innihald_flokka_tbl",
 
   # hitakort
   hitakort = "infl_umfang_tbl",

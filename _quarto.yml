@@ -1,3 +1,9 @@
 project:
-  type: website
+  type: default
   output-dir: _site
+  render:
+    - index.qmd
+  resources:
+    - assets/ibm-plex-sans.woff2
+    - assets/vr_logo.jpg
+    - assets/dashboard.js

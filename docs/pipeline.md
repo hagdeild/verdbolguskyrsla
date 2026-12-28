@@ -22,7 +22,7 @@ what the VM committed.
   │  STAGE 1 — the VM (Windows Task Scheduler)                        │
   │                                                                   │
   │  16:00  R/althjodleg_data.R                                       │
-  │           cbrates.com + Nationalbanken + BIS + OECD + Seðlabanki  │
+  │           central banks + BIS + OECD                              │
   │           → writes data/altjodlegar.csv                           │
   │                                                                   │
   │  09:01  R/data_preparation.R                                      │
@@ -83,13 +83,19 @@ that script (16:00 and 09:01) are the source of truth for the VM's schedule.
 
 ```
 verdbolguskyrsla/
-├── index.qmd                  # THE DASHBOARD. Quarto dashboard, 14 pages. Reads data/*.rds only.
-├── _quarto.yml                # Quarto project config: type=website, output-dir=_site
-├── styles.css                 # Dashboard CSS (theme tweaks)
-├── vr_logo.jpg                # Logo used in the dashboard
+├── index.qmd                  # THE DASHBOARD. 13 pages. Reads data/*.rds only.
+├── _quarto.yml                # Quarto project config: renders index.qmd only, output-dir=_site
+├── assets/
+│   ├── dashboard.css          # All styling (colours, layout, tables, mobile, print)
+│   ├── dashboard.js           # Menu, page switching, card switches, tooltips, CSV/PNG download
+│   ├── hlidarstika.html       # Sidebar markup (logo, menu, slot for the portal's "Heim" button)
+│   ├── vr_logo.jpg            # Logo
+│   └── ibm-plex-sans.woff2    # Font, self-hosted (SIL Open Font License)
 ├── Dockerfile                 # Defines the CI render environment (R 4.5.0 + Quarto + packages)
 │
 ├── R/
+│   ├── dashboard_ui.R         # Presentation helpers sourced by index.qmd. See §6.
+│   ├── flokkaskyringar.R      # Texts for the "what is in this category?" tooltips. See §6.
 │   ├── data_preparation.R     # ENTRY POINT 2. Core daily pipeline (2081 lines). See §4.
 │   ├── althjodleg_data.R      # ENTRY POINT 1. International scraping. See §5.
 │   ├── schedule.R             # One-off: registers the two Task Scheduler jobs.
@@ -167,7 +173,11 @@ raw `httr2`, there is no `rvest` scrape here, no `here()`, and no FRED call. See
    Hagstofa's ready-made 1-month contributions.
 6. **Sub-category bar charts.** Latest 12-month and 1-month change for every 2-digit category.
 7. **FROOPP** (frequently- vs infrequently-purchased goods). Uses the `hicp` package to get the
-   COICOP code set, splits the basket, computes inflation for each part, splices old + new.
+   COICOP code set, splits the finest categories into two groups and computes a chained
+   Laspeyres index for each (weights published in December apply from January). The old and new
+   classifications are chained in December 2025. With all categories included the method tracks
+   published inflation within about 0.07 percentage points on average. Codes are compared as text,
+   never as numbers: `01111` read as a number loses its leading zero.
 8. **Eurostat HICP** (harmonised inflation). Fetches HICP for Iceland + Nordics + Euro area via
    the Eurostat JSON API, computes 12-month and 3-month inflation for the international comparison.
 9. **Housing prices.** Reads old & new housing sub-indices, computes 12-month changes, splices.
@@ -217,19 +227,19 @@ The **live** forecast that appears on the dashboard is the inline THIEF/ARIMA mo
 
 Runs at 16:00 so its output is fresh when the 09:01 job reads it.
 
-**Packages:** `tidyverse`, `rvest`, `httr2` (plus `R/villuvarnir.R` and `R/sedlabanki_data.R`).
+**Packages:** `tidyverse`, `httr2` (plus `R/villuvarnir.R` and `R/sedlabanki_data.R`).
 
 ### What it does, in order
 
 The 11 economies and their code in each source are listed in one table (`lond_tbl`) at the top.
 
-1. **Policy rates** — scrapes `https://www.cbrates.com/` (static `rvest` read; takes the 3rd
-   table), takes the midpoint of any quoted range; Denmark from Nationalbanken's XML feed.
-2. **CPI inflation** — BIS `WS_LONG_CPI`, y/y %, latest non-missing month per country
-   (euro area = `XM`).
+1. **Policy rates** — read from each central bank's own open API (midpoint of the Fed's range;
+   the ECB's deposit rate), with BIS `WS_CBPOL` as backup and for New Zealand.
+2. **CPI inflation** — BIS `WS_LONG_CPI` bulk file, y/y %, latest non-missing month per country
+   (euro area = `XM`). `data_preparation.R` replaces Iceland with the latest Hagstofa figure.
 3. **10-year yields** — OECD `DF_FINMARK` `IRLT`, monthly average (euro area = Germany).
    Iceland from Seðlabanki XML series 30103, averaged over the same month.
-4. **Combine & compute** — fills any missing value from the previous CSV, then computes the
+4. **Combine & compute** — picks the newest dated value per country (previous CSV included), computes the
    **real policy rate** via the Fisher relation `(1 + rate)/(1 + cpi) − 1` and writes
    `data/altjodlegar.csv`.
 
@@ -240,29 +250,47 @@ it (HTTP 403). See [gotchas.md §3](gotchas.md#3-international-comparison-ralthj
 
 | File | Contents |
 |------|----------|
-| `data/altjodlegar.csv` | One row per country: `country`, `rate_numeric` (policy rate), `cpi_yoy`, `real_policy_rate`, `yield_10y` |
+| `data/altjodlegar.csv` | One row per country: `country`, `rate_numeric` (policy rate), `cpi_yoy`, `real_policy_rate`, `yield_10y`, and the date of each value: `rate_date`, `cpi_date`, `yield_date` |
 
 ---
 
 ## 6. `index.qmd` — the dashboard
 
-A single Quarto **dashboard** (`format: dashboard`, theme `flatly`, `styles.css`). It is a pure
-presentation layer.
+A single Quarto HTML page (`format: html`, `minimal`, no theme) with our own stylesheet. It is a
+pure presentation layer.
 
-- **Reads only:** `data/final_data.rds` and `data/spar.rds` (lines 18–19), plus
-  `data/greiningar/oliuverd.csv` and `data/greiningar/oliuverd_scenarios_varx.csv` for the
-  analysis page. **No network calls, no API keys, no `source()` at render time.**
-- **Packages:** `tidyverse`, `scales`, `plotly`, `gt`.
-- **14 pages** (Quarto turns each `#` header into a page):
-  1. Verðbólga (headline inflation) · 2. Undirliggjandi verðbólga (core) · 3. Framlag undirliða 12m
-  (12-month contributions) · 4. Framlag undirliða 1m · 5. Hitakort (heatmap) · 6. Undirflokkar
-  (sub-categories) · 7. Top 10 listinn · 8. Samræmd vísitala (HICP) · 9. Samræmd vísitala –
-  Undirflokkar · 10. Alþjóðlegur samanburður (international) · 11. Húsnæðismarkaðurinn (housing) ·
-  12. Væntingar og gjaldeyrismarkaður (expectations & FX) · 13. Verðbólguspá (forecast) ·
-  14. Greiningar (scenario analyses).
-- **Outputs:** mostly interactive `plotly` charts (via a custom `vr_layout()` helper), several
-  value boxes, static `waterfall_plot()` charts, one `gt` table (international rates), and a
-  plotly subplot (FX intervention).
+- **Reads only:** `data/final_data.rds` and `data/spar.rds`, `data/keyrsla.csv` (date of the last
+  pipeline run, shown in the sidebar), plus `data/greiningar/oliuverd.csv` and
+  `data/greiningar/oliuverd_scenarios_varx.csv` for the analysis page. **No network calls and no
+  API keys at render time.**
+- **Packages:** `tidyverse`, `plotly`, `htmltools` (comes with `rmarkdown`).
+- **Helpers:** `source("R/dashboard_ui.R")` provides `kort()` (card), `vixlkort()` (card with
+  switches), `linurit()` (line chart), `sulutafla()` (table with bars), `hitatafla()` (shaded
+  table, categories × months) and `lykiltala()` (headline number).
+- **Category tooltips:** hovering (or tabbing to) a category shows what it contains.
+  `R/flokkaskyringar.R` writes the texts into the page as JSON and `assets/dashboard.js` matches
+  them to rows, legends and lines **by name**, so a renamed category silently loses its tooltip.
+  CPI sub-categories are generated from the `innihald_flokka` table (section 12.1.0 of
+  `data_preparation.R`: code, name, weight, 12-month change). Composite measures (excluding
+  housing, core indices, HICP groups) are written by hand in section 2.0.0 of that file, with
+  sources. Without the table the page still renders, just without tooltips.
+- **Pages:** every `# Heading {#id data-hopur="Group"}` becomes a page, and the sidebar menu is
+  built from those headings by `assets/dashboard.js`. To add a page, add a heading. `data-nav`
+  gives a shorter menu label.
+  - *Verðbólga:* Yfirlit · Undirliggjandi verðbólga · Matarverðbólga
+  - *Undirliðir:* Framlag undirliða (12m and 1m, last three months) · Umfang verðhækkana (was
+    "Hitakort") · Verðbreyting undirliða · Mestu verðbreytingar (was "Top 10")
+  - *Samanburður:* Samræmd vísitala (incl. sub-categories) · Vextir og verðbólga
+  - *Markaðir:* Húsnæðismarkaðurinn · Væntingar og gengi
+  - *Horfur:* Verðbólguspá · Greining: olíuverð
+- **Gaps are shown as gaps.** `linurit()` breaks the line where months are missing from the data.
+  A gap is a sign that a download did not return every month, see
+  [gotchas.md §4](gotchas.md#4-other-scrapedremote-sources-that-can-drift). Series shorter than about two years are
+  shown in a table instead of a line chart until they are long enough.
+- **Two render environments.** The page is rendered here (Docker, Quarto 1.5.57) *and* in
+  `dashboard-portal` (R 4.3.2, newest Quarto, its own package list). A new package must be added
+  in both places. The portal also injects its "Heim" button after the closing body tag and places
+  it in `.navbar-container`, so keep that element in `assets/hlidarstika.html`.
 
 Because it reads committed `.rds` files with no fallback, **rendering fails if those files are
 missing**, and silently uses stale data if they are out of date. See [gotchas.md](gotchas.md)

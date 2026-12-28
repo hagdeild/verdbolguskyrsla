@@ -1,21 +1,40 @@
 ---
+pagetitle: "Verðbólguskýrsla VR"
+lang: is
 format:
-    dashboard:
-        theme: flatly
-        scrolling: false
-        css: styles.css
-        include-after-body: wf-toggle.html
+    html:
+        minimal: true
+        theme: none
+        section-divs: true
+        # Quarto má ekki endurskrifa töflurnar okkar (það fjarlægir súlurnar)
+        html-table-processing: none
+        css: assets/dashboard.css
+        include-before-body: assets/hlidarstika.html
+        include-after-body:
+            text: '</main><script src="assets/dashboard.js"></script>'
 execute:
+    echo: false
+    warning: false
+    message: false
     # Villa í einum kóðabút má ALDREI stöðva byggingu síðunnar - þá er ekkert
     # birt og mælaborðið uppfærist ekki. Sjá villukrókinn í næsta kóðabút.
     error: true
 ---
 
-```{r, pakkar}
+<!--
+Uppbygging:
+  * Hver "# Fyrirsögn" er ein síða. Valmyndin smíðast sjálfkrafa úr þeim:
+    data-hopur er fyrirsögn hópsins og data-nav styttra heiti (valfrjálst).
+  * Kort, línurit og töflur koma úr R/dashboard_ui.R, útlit úr
+    assets/dashboard.css og hegðun úr assets/dashboard.js.
+  * Notið ekki inline R-kóða í texta eða fyrirsögnum: villur þar eru EKKI gripnar af
+    error: true og myndu stöðva bygginguna. Notið inngangur() í kóðabút.
+-->
+
+```{r}
+#| label: pakkar
 library(tidyverse)
-library(scales)
 library(plotly)
-library(gt)
 
 # Ef kóðabútur mistekst (tafla vantar eða er á óvæntu formi) birtist stutt
 # athugasemd í stað villunnar og síðan er byggð áfram. Villan sjálf fer í
@@ -26,1904 +45,966 @@ knitr::knit_hooks$set(error = function(x, options) {
   "\n\n*Ekki tókst að birta þetta - gögn vantar eða eru á óvæntu formi.*\n\n"
 })
 
+source("R/dashboard_ui.R", encoding = "UTF-8")
+source("R/flokkaskyringar.R", encoding = "UTF-8")
 ```
 
-```{r, data og annað}
+```{r}
+#| label: gogn
 data_ls <- read_rds("data/final_data.rds")
 fc_ls   <- read_rds("data/spar.rds")
+```
 
-verdbolga_total_value <- data_ls$pbi_inflation_verdbolga_valuebox$verdbolga
-verdbolga_milli_manada <- data_ls$pbi_inflation_verdbolga_valuebox$milli_manada
+```{r}
+#| label: fastar
+# Forsenduákvæði kjarasamninga og viðmiðunarmánuður þeirra. fc_6m og fc_12m í
+# data/spar.rds eru reiknuð fyrir sama mánuð í R/data_preparation.R - þegar
+# honum er breytt þar þarf að breyta honum hér líka.
+kjara_manudur <- as.Date("2026-08-01")
+kjara_12m     <- 0.047
+kjara_6m      <- 0.044
 
-# Text size
-text_size <- 16
+heimild_hagstofa <- "Hagstofa Íslands"
+heimild_si       <- "Seðlabanki Íslands"
+```
 
-# Litir
-#vr_litir <- c("#00305c", "#028fbc", "#eec215", "#d64550", "#4fb94f", "#7d5ba6", "#e07b39", "#3a8e8e")
-vr_litir <- c(
-  "#0072b1", "#54b6e9", "#00a073", "#f0e142",
-  "#e59e23", "#d65e18", "#D64550",
-  "#6a3d9a",  # deep purple
-  "#333333"   # dark grey (almost black)
+```{r}
+#| label: flokkaskyringar
+# Textarnir sem birtast þegar bent er á flokk. Vanti töfluna (t.d. í eldri
+# final_data.rds) birtast engar ábendingar en síðan virkar að öðru leyti.
+innihald <- data_ls$innihald_flokka
+if (!is.null(innihald) && nrow(innihald) > 0) flokkaskyringar(innihald)
+```
+
+```{r}
+#| label: uppfaert
+nyjasta <- max(data_ls$pbi_inflation_verdbolga$date)
+keyrsla <- tryCatch(
+  as.Date(substr(read_lines("data/keyrsla.csv")[2], 1, 10)),
+  error = function(e) NA
 )
-
-valuebox_litir <- c("#00B894", "#FF6B6B", "#FDCB6E")
-
-# Date
-date_back_year <- floor_date(today(), "year") - months(12)
-
-
-# inflation colors
-inflation_colors <- c(
-  "Meira en 10%" = "#d73027",      # Dark red
-  "7,5%-10%" = "#fc8d59",          # Orange
-  "5-7,5%" = "#fee090",            # Light orange/yellow
-  "2,5-5%" = "#e0f3f8",            # Light blue
-  "0-2,5%" = "#91bfdb",            # Medium blue
-  "Verðlækkun" = "#4575b4"         # Dark blue/green
+div(
+  id = "uppfaert",
+  "Nýjasta mæling", tags$b(man_ar(nyjasta)),
+  if (!is.na(keyrsla)) tagList("Gögn sótt", tags$b(
+    paste0(day(keyrsla), ". ", man_ar(keyrsla))
+  ))
 )
 ```
 
-```{r, hjalparfoll}
+# Verðbólga {#verdbolga data-hopur="Verðbólga" data-nav="Yfirlit"}
 
-# VR plot layout
-vr_layout <- function(plot, title_x = NULL, textposition = NULL, tooltip = "all", tooltip_percent = FALSE) {
-  p <- plotly::ggplotly(plot, tooltip = tooltip) |>
-    plotly::layout(
-      legend = list(
-        title = list(text = ""),
-        orientation = "h",
-        y = -0.2,
-        x = 0.5,
-        xanchor = "center"
-      )
+```{r}
+#| label: verdbolga-lykiltolur
+vnv <- data_ls$pbi_inflation_verdbolga |>
+  filter(flokkur == "Verðbólga") |>
+  arrange(date)
+n_vnv   <- nrow(vnv)
+nu      <- vnv[n_vnv, ]
+adur    <- vnv[n_vnv - 1, ]
+breyt   <- nu$verdbolga - adur$verdbolga
+adur_nafn <- manudur_nafn(adur$date)
+
+valuebox <- data_ls$pbi_inflation_verdbolga_valuebox
+# Verðbólguhraði síðustu sex mánaða á ársgrundvelli, fyrir smálínuritið
+hradi_rod <- (vnv$visitala / lag(vnv$visitala, 6))^2 - 1
+
+tagList(
+  inngangur(sprintf(
+    "Verðbólga mældist %s í %s%s",
+    pct(valuebox$verdbolga, 2), man_ar(nu$date),
+    if (round(breyt, 4) == 0) paste0(" og er óbreytt frá ", adur_nafn, ".")
+    else sprintf(", %s prósentustigum %s en í %s.", pst(abs(breyt), 2),
+                 if (breyt < 0) "minni" else "meiri", adur_nafn)
+  )),
+  lykiltolur(
+    lykiltala(
+      "Verðbólga síðustu 12 mánuði", pct(valuebox$verdbolga, 2),
+      paste(pst(abs(breyt), 2), "prósentustig frá", adur_nafn),
+      stefna = breyt, rod = tail(vnv$verdbolga, 24)
+    ),
+    lykiltala(
+      "Verðbólga milli mánaða", pct(valuebox$milli_manada, 2),
+      sprintf("Var %s í %s", pct(adur$milli_manada, 2), adur_nafn),
+      stefna = valuebox$milli_manada - adur$milli_manada, rod = tail(vnv$milli_manada, 24)
+    ),
+    lykiltala(
+      "Verðbólguhraði síðustu 6 mánuði, á ársgrundvelli", pct(valuebox$hradi, 1),
+      paste(pst(abs(valuebox$hradi_diff), 2), "prósentustig frá", adur_nafn),
+      stefna = round(valuebox$hradi_diff, 4), rod = tail(hradi_rod, 24)
     )
-  # Format numbers in default tooltip
-  if (identical(tooltip, "all")) {
-    fmt_one <- function(t) {
-      if (is.na(t) || !nzchar(t)) return(t)
-      # Match decimal numbers that are NOT dates (dates look like 2025-01-15)
-      # Target: numbers with a decimal point preceded by ": " or standalone
-      m <- gregexpr("-?[0-9]*\\.[0-9]{3,}", t, perl = TRUE)
-      regmatches(t, m) <- lapply(regmatches(t, m), function(nums) {
-        vals <- as.numeric(nums)
-        if (tooltip_percent) {
-          sprintf("%.2f%%", vals * 100)
-        } else {
-          sprintf("%.2f", vals)
-        }
-      })
-      t
-    }
-    for (i in seq_along(p$x$data)) {
-      tt <- p$x$data[[i]]$text
-      if (!is.null(tt)) {
-        p$x$data[[i]]$text <- vapply(tt, fmt_one, character(1), USE.NAMES = FALSE)
-      }
-    }
-  }
-  if (!is.null(textposition)) {
-    text_traces <- which(sapply(p$x$data, function(tr) {
-      !is.null(tr$mode) && grepl("text", tr$mode)
-    }))
-    if (length(text_traces) > 0) {
-      for (i in seq_along(text_traces)) {
-        pos <- textposition[min(i, length(textposition))]
-        p <- plotly::style(p, textposition = pos, traces = text_traces[i])
-      }
-    }
-  }
-  if (!is.null(title_x)) {
-    title_text <- if (is.null(plot$labels$title)) "" else plot$labels$title
-
-    # ggplotly often stores the ggplot title as an annotation anchored to "paper".
-    # Remove that annotation and set a real Plotly layout title anchored to container.
-    if (!is.null(p$x$layout$annotations) && nzchar(title_text)) {
-      p$x$layout$annotations <- Filter(function(ann) {
-        ann_text <- if (is.null(ann$text)) "" else as.character(ann$text)
-        is_title_text <- grepl(title_text, ann_text, fixed = TRUE)
-        is_top_noarrow <- isFALSE(ann$showarrow) && !is.null(ann$y) && isTRUE(ann$y > 1)
-        !(is_title_text || is_top_noarrow)
-      }, p$x$layout$annotations)
-    }
-
-    p <- plotly::layout(
-      p,
-      title = list(
-        text = title_text,
-        x = title_x,
-        xanchor = "left",
-        xref = "container"
-      )
-    )
-  }
-  p
-}
-
-
-# Waterfall plot function
-waterfall_plot <- function(
-  data,
-  value_col,
-  category_col = undirflokkur,
-  change_col = NULL,              # verðbreyting undirliðarins, birt í sviga með framlaginu
-  change_digits = 1,
-  title = "Framlag undirliða seinustu 12 mánuði",
-  total_bar_title = "Verðbólga",
-  color_pos = vr_litir[7],
-  color_neg = vr_litir[3],
-  color_total = vr_litir[1],
-  label_digits = 1,
-  bar_width = 0.6,
-  pad_frac = 0.02,
-  base_size = 12,
-  flip = FALSE,
-  total_value = NULL,
-  show_change = TRUE              # FALSE sleppir verðbreytingunni í sviga
-) {
-  has_change <- !rlang::quo_is_null(rlang::enquo(change_col)) && show_change
-
-  df <- data %>%
-    transmute(
-      category = {{ category_col }},
-      value    = {{ value_col }},
-      change   = if (has_change) {{ change_col }} else NA_real_
-    ) %>%
-    mutate(sign_grp = case_when(value > 0 ~ 2L,
-                                value == 0 ~ 1L,
-                                TRUE ~ 0L)) %>%
-    arrange(desc(sign_grp), desc(value)) %>%
-    select(-sign_grp)
-
-  n_pos <- sum(df$value > 0, na.rm = TRUE)
-  n_neg <- sum(df$value <= 0, na.rm = TRUE)
-  waterfall_colors <- c(rep(color_pos, n_pos), rep(color_neg, n_neg))
-
-  steps <- df %>%
-    mutate(
-      step  = row_number(),
-      start = lag(cumsum(value), default = 0),
-      end   = start + value,
-      ymin  = pmin(start, end),
-      ymax  = pmax(start, end),
-      type  = "change",
-      label = {
-        framlag <- sprintf(paste0("%.", label_digits, "f%%"), value * 100)
-        if (!has_change) {
-          framlag
-        } else {
-          breyting <- sprintf(paste0("(%.", change_digits, "f%%)"), change * 100)
-          # "-0.0%" er villandi þegar breytingin rúnnast í núll.
-          breyting <- str_replace(breyting, "^\\(-(0\\.0*%\\))$", "(\\1")
-          # Merkingin stendur alltaf utan súlunnar: framlagið næst súluendanum og
-          # verðbreytingin utar. Fyrir neikvæð framlög er sú röð spegluð.
-          case_when(
-            is.na(change) ~ framlag,
-            value >= 0    ~ paste0(framlag, " ", breyting),
-            TRUE          ~ paste0(breyting, " ", framlag)
-          )
-        }
-      }
-    )
-
-  total_val <- if (!is.null(total_value)) total_value else sum(df$value, na.rm = TRUE)
-  total_row <- tibble(
-    category = total_bar_title,
-    value    = total_val,
-    step     = nrow(df) + 1,
-    start    = 0,
-    end      = total_val,
-    ymin     = pmin(0, total_val),
-    ymax     = pmax(0, total_val),
-    type     = "total",
-    label    = sprintf(paste0("%.", label_digits, "f%%"), total_val * 100)
   )
-
-  plot_df <- bind_rows(steps, total_row)
-
-  yrange <- max(plot_df$ymax, 0) - min(plot_df$ymin, 0)
-  pad <- pad_frac * yrange
-
-  plot_df <- plot_df %>%
-    mutate(
-      y_lab     = if_else(value >= 0, ymax + pad, ymin - pad),
-      vjust_lab = if_else(value >= 0, 0, 1),
-      # Í flipped mynd verður merkingin lárétt; festum hana við súluendann svo
-      # lengri merkingar (framlag + verðbreyting) leggist ekki yfir súluna.
-      hjust_lab = if_else(value >= 0, 0, 1)
-    )
-
-  stopifnot(length(waterfall_colors) == nrow(df))
-  fill_vec <- c(waterfall_colors, color_total)
-  half_w <- bar_width / 2
-
-  p <- ggplot(plot_df) +
-    geom_rect(
-      aes(xmin = step - half_w, xmax = step + half_w,
-          ymin = ymin, ymax = ymax,
-          fill = factor(step)),
-      color = NA
-    ) +
-    geom_hline(yintercept = 0, color = "black", linewidth = 0.4) +  # <-- zero line
-    geom_text(
-      aes(x = step, y = y_lab, label = label,
-          hjust = if (flip) hjust_lab else 0.5,
-          vjust = if (flip) 0.5 else vjust_lab),
-      size = 3.5
-    ) +
-    scale_fill_manual(values = fill_vec, guide = "none") +
-    scale_y_continuous(expand = expansion(mult = c(0.02, 0.08))) +
-    labs(x = NULL, y = NULL, title = title) +
-    theme_minimal(base_size = base_size) +
-    theme(
-      text = element_text(size = text_size),
-      plot.margin = margin(8, 8, 8, 8)
-    ) +
-    coord_cartesian(clip = "off")
-
-  if (flip) {
-    p <- p +
-      scale_x_continuous(
-        breaks = plot_df$step,
-        labels = plot_df$category,
-        expand = c(0.01, 0),
-        trans = "reverse"
-      ) +
-      coord_flip() +
-      theme(
-        text = element_text(size = text_size),
-        axis.text.x = element_text(size = 9),
-        axis.text.y = element_text(size = 9)
-      )
-  } else {
-    p <- p +
-      scale_x_continuous(
-        breaks = plot_df$step,
-        labels = plot_df$category,
-        expand = c(0.01, 0)
-      ) +
-      theme(
-        text = element_text(size = text_size),
-        axis.text.y = element_blank(),
-        axis.text.x = element_text(angle = 90, hjust = 1, size = 9)
-      )
-  }
-
-  p
-}
-
-# Birtir sömu vatnsfallsmynd tvisvar - með og án verðbreytingar í sviga - og
-# vefur hvora um sig í div sem hnappurinn efst á síðunni víxlar á milli.
-# `plot_fun` tekur við show_change og skilar tilbúnu ggplot-i.
-wf_toggle_pair <- function(plot_fun, chunk_label, fig_width = 16, fig_height = 8) {
-  fig_dir <- knitr::opts_chunk$get("fig.path")
-  if (is.null(fig_dir)) fig_dir <- "index_files/figure-html/"
-  out <- character()
-  for (variant in c("with", "without")) {
-    png_path <- paste0(fig_dir, chunk_label, "_", variant, "-1.png")
-    dir.create(dirname(png_path), recursive = TRUE, showWarnings = FALSE)
-    ggsave(
-      png_path,
-      plot_fun(show_change = (variant == "with")),
-      width = fig_width, height = fig_height, dpi = 150
-    )
-    out <- c(out, sprintf(
-      '<div class="wf-variant wf-%s"><img src="%s" class="img-fluid figure-img"></div>',
-      variant, png_path
-    ))
-  }
-  knitr::raw_html(paste(out, collapse = "\n"))
-}
-
-```
-
-# Verðbólga
-
-## Row
-
-```{r, valuebox_data_prep}
-inflation_diff  <- data_ls$pbi_inflation_verdbolga |> 
-    filter(flokkur == "Verðbólga") |> 
-    mutate(diff = verdbolga - lag(verdbolga)) |> 
-    tail(1) |> 
-    pull(diff)
-
-verdbolga_latest <- data_ls$pbi_inflation_verdbolga_valuebox |>
-    pull(verdbolga) |>
-    percent(accuracy = 0.01)
-
-verdbolga_milli_manada_latest <- data_ls$pbi_inflation_verdbolga_valuebox |> 
-    pull(milli_manada) |> 
-    percent(accuracy = 0.01)
-
-verdbolga_hradi <- data_ls$pbi_inflation_verdbolga_valuebox |> 
-    pull(hradi) |> 
-    percent(accuracy = 0.1)
-
-verdbolga_hradi_diff <- data_ls$pbi_inflation_verdbolga_valuebox$hradi_diff
-
-```
-
-```{r, valueboxe-inflation}
-#| content: valuebox
-#| title: "Verðbólga"
-list(
-    icon = case_when(
-        inflation_diff < 0 ~ "arrow-down",
-        inflation_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        inflation_diff < 0 ~ valuebox_litir[1],
-        inflation_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = verdbolga_latest
 )
 ```
 
-```{r, valuebox_inflation_mom}
-#| content: valuebox
-#| title: "Verðbólga milli mánaða"
-list(
-    icon = case_when(
-        verdbolga_milli_manada_latest < 0 ~ "arrow-down",
-        verdbolga_milli_manada_latest > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        verdbolga_milli_manada_latest < 0 ~ valuebox_litir[1],
-        verdbolga_milli_manada_latest > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = verdbolga_milli_manada_latest
+::: {.rod .tvo}
+
+```{r}
+#| label: verdbolga-12m
+kort(
+  "Verðbólga með og án húsnæðis",
+  linurit(data_ls$pbi_inflation_verdbolga, date, verdbolga, flokkur,
+          rodun = c("Verðbólga", "Verðbólga án húsnæðis"), haed = 360),
+  undir = "12 mánaða breyting vísitölu neysluverðs",
+  heimild = heimild_hagstofa
 )
 ```
 
-```{r, valuebox_12m_taktur}
-#| content: valuebox
-#| title: "Tólf mánaða verðbólga m.v. seinustu sex mánuði"
-list(
-    icon = case_when(
-        verdbolga_hradi_diff < 0 ~ "arrow-down",
-        verdbolga_hradi_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        verdbolga_hradi_diff < 0 ~ valuebox_litir[1],
-        verdbolga_hradi_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = verdbolga_hradi
-)
-```
-
-## Row
-
-```{r, verðbólga-plot}
-p1 <- data_ls$pbi_inflation_verdbolga |> 
-    ggplot(aes(date, verdbolga, col = flokkur)) + 
-    geom_line() + 
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Verðbólga"
-    ) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_color_manual(values = vr_litir) +
-    scale_y_continuous(labels = percent)
-    
-vr_layout(p1, tooltip_percent = TRUE)
-```
-
-```{r, verðbólga-mom}
-
-# Spá VR nær yfir mánuði sem eiga sér enga mælingu enn (ágúst 2026 - janúar
-# 2027). Þríhyrningarnir eiga að liggja ofan á súlum sömu mánaða árið áður
-# svo bera megi saman raunmælingu og spá fyrir hvern mánuð. Þess vegna er
-# hver spádagsetning færð aftur um heilt ár að þeirri súlu sem hún á við.
-# Tengt er á færðu dagsetninguna - ekki mánaðarnúmerið eitt og sér - svo
-# sama spágildið lendi ekki á fleiri en einni súlu.
-manudur_mom_tbl <- fc_ls$verdbolguspa |>
+```{r}
+#| label: verdbolga-milli-manada
+# Spá VR nær yfir mánuði sem eiga sér enga mælingu enn. Tíglarnir liggja ofan á
+# súlum sömu mánaða árið áður svo bera megi saman mælingu og spá fyrir hvern
+# mánuð. Þess vegna er hver spádagsetning færð aftur um heilt ár.
+spa_mom <- fc_ls$verdbolguspa |>
   filter(name %in% c("Söguleg", "VR")) |>
   arrange(date) |>
   mutate(mom = fc_vnv / lag(fc_vnv) - 1) |>
   filter(name == "VR") |>
-  transmute(date = date %m-% years(1), mom)
+  transmute(spadagur = date, date = date %m-% years(1), mom)
 
+mom_tbl <- vnv |>
+  filter(date >= floor_date(today(), "year") - months(12)) |>
+  left_join(spa_mom, by = "date") |>
+  mutate(ar = as.character(year(date)))
+mom_ar  <- sort(unique(mom_tbl$ar))
+mom_lit <- setNames(rev(c(lit_aherslu, lit_dauft, "#dbe3ec")[seq_along(mom_ar)]), mom_ar)
+spa_nafn <- "Spá VR fyrir sama mánuð ári síðar"
+hefur_spa <- any(!is.na(mom_tbl$mom))
 
-p2 <- data_ls$pbi_inflation_verdbolga |> 
-    filter(
-        flokkur == "Verðbólga",
-        date >= date_back_year
-        ) |> 
-    mutate(merking = percent(milli_manada, accuracy = 0.01)) |>
-    left_join(manudur_mom_tbl, by = "date") |>
-    arrange(date) |>
-    mutate(merking_mom = percent(mom, accuracy = 0.01)) |>
-
-    ggplot(aes(date, milli_manada, label = merking,
-               text = paste0("date: ", date, "\nmerking: ", merking))) +
-    geom_col(fill = vr_litir[1]) +
-    # Athugið: text-aesthetic-ið hér er yfirskrifað neðar (sjá lykkjuna sem
-    # setur merking_mom á markers-trace-ið), svo merkingin á myndinni kemur
-    # þaðan - ekki héðan.
-    geom_point(aes(date, mom, colour = "Spá VR fyrir viðkomandi mánuði á þessu ári"),
-               shape = 17, size = 4) +
-    scale_colour_manual(values = setNames(vr_litir[4], "Spá VR fyrir viðkomandi mánuði á þessu ári")) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Verðbólga milli mánaða"
-    ) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_x_date(date_labels = "%b", date_breaks = "1 month") +
-    scale_y_continuous(labels = percent)
-
-p2_plotly <- plotly::ggplotly(p2, tooltip = "text")
-# Add text labels directly via plotly with outside positioning and contrasting colors
-for (i in seq_along(p2_plotly$x$data)) {
-  tr <- p2_plotly$x$data[[i]]
-  if (!is.null(tr$type) && tr$type == "bar") {
-    # Match labels to this trace's x values (plotly splits pos/neg bars)
-    trace_dates <- as.Date(tr$x)
-    idx <- match(trace_dates, p2$data$date)
-    p2_plotly$x$data[[i]]$text <- p2$data$merking[idx]
-    p2_plotly$x$data[[i]]$textposition <- "outside"
-    p2_plotly$x$data[[i]]$textfont <- list(color = vr_litir[1], size = text_size)
-  }
-  if (!is.null(tr$mode) && grepl("markers", tr$mode)) {
-    p2_plotly$x$data[[i]]$text <- p2$data$merking_mom
-    p2_plotly$x$data[[i]]$textposition <- "top center"
-    p2_plotly$x$data[[i]]$textfont <- list(color = vr_litir[4], size = text_size)
-    p2_plotly$x$data[[i]]$mode <- "markers+text"
-  }
-}
-p2_plotly |>
-  plotly::layout(
-    uniformtext = list(minsize = text_size, mode = "show"),
-    legend = list(
-      title = list(text = ""),
-      orientation = "h",
-      y = -0.2,
-      x = 0.5,
-      xanchor = "center"
-    )
+p_mom <- plot_ly(height = 360)
+for (a in mom_ar) {
+  p_mom <- add_bars(
+    p_mom, data = filter(mom_tbl, ar == a), x = ~date, y = ~milli_manada, name = a,
+    marker = list(color = mom_lit[[a]]), hovertemplate = paste0("%{y:.2%}<extra>Mæling ", a, "</extra>")
   )
-```
-
-# Undirliggjandi verðbólga
-
-## Row
-
-```{r, undirliggjandi-verðbólga}
-kjarna_lysing <- c(
-  "Kjarnavísitala 1" = "VNV án búvöru, grænmetis, ávaxta og bensíns",
-  "Kjarnavísitala 2" = "Kjarnavísitala 1 án opinberrar þjónustu",
-  "Kjarnavísitala 4" = "Kjarnavísitala 2 án reiknaðrar húsaleigu",
-  "Kjarnavísitala 5" = "VNV án orku og matvöru"
+}
+if (hefur_spa) {
+  p_mom <- add_markers(
+    p_mom, data = filter(mom_tbl, !is.na(mom)), x = ~date, y = ~mom, name = spa_nafn,
+    marker = list(color = litir[2], size = 10, symbol = "diamond", line = list(color = "#fff", width = 1.5)),
+    text = ~man_ar(spadagur), hovertemplate = "%{y:.2%}<extra>Spá VR, %{text}</extra>"
+  )
+}
+sidasta <- slice_max(mom_tbl, date, n = 1)
+p_mom <- vr_layout(
+  p_mom, stafir = 1, bargap = 0.3, barmode = "overlay",
+  xaxis = list(tickformat = "%b\n%Y", nticks = 8, tickangle = 0),
+  annotations = list(list(
+    x = sidasta$date, y = max(sidasta$milli_manada, sidasta$mom, 0, na.rm = TRUE), yshift = 16,
+    text = paste0("<b>", pct(sidasta$milli_manada, 2), "</b>"), showarrow = FALSE,
+    font = list(size = 13, color = lit_texti)
+  ))
+)
+attr(p_mom, "skyring") <- bind_rows(
+  skyringartafla(mom_ar, mom_lit, form = "reitur"),
+  if (hefur_spa) skyringartafla(spa_nafn, litir[2], form = "tigull")
 )
 
-p3 <- data_ls$pbi_inflation_undirliggjandi |>
-    ungroup() |>
-    filter(!name == "Kjarnavísitala 3") |>
-    ggplot(aes(date, value, col = name, group = name,
-               text = paste0(name, "\n", kjarna_lysing[as.character(name)], "\n", format(date, "%b %Y"), "\n", scales::percent(value, accuracy = 0.01)))) +
-    geom_line() +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Undirliggjandi verðbólga"
-    ) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_color_manual(values = vr_litir) +
-    scale_y_continuous(labels = percent)
-
-vr_layout(p3, tooltip = "text")
+kort("Verðbólga milli mánaða", p_mom,
+     undir = "Mánaðarbreyting vísitölu neysluverðs, borin saman við spá VR",
+     heimild = paste0(heimild_hagstofa, " og spá VR"))
 ```
 
-```{r, verðbólga eftir uppruna}
-p4 <- data_ls$pbi_inflation_uppruni |> 
-    ggplot(aes(date, delta, col = flokkur)) + 
-    geom_line() +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Verðbólga eftir uppruna"
-    ) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_color_manual(values = vr_litir) +
-    scale_y_continuous(labels = percent) +
-    geom_vline(xintercept = as.Date("2025-12-01"), lwd = 0.3, linetype = "dashed")
+:::
 
-vr_layout(p4, tooltip_percent = TRUE)
+# Undirliggjandi verðbólga {#undirliggjandi data-hopur="Verðbólga"}
+
+```{r}
+#| label: undirliggjandi-inngangur
+kjarni <- data_ls$pbi_inflation_undirliggjandi |>
+  ungroup() |>
+  filter(name != "Kjarnavísitala 3")
+kjarni_nu <- kjarni |> filter(date == max(date))
+inngangur(sprintf(
+  "Kjarnavísitölur undanskilja liði sem sveiflast mikið eða stjórnast af opinberum ákvörðunum. Í %s mældist 12 mánaða hækkun þeirra á bilinu %s til %s.",
+  man_ar(max(kjarni$date)), pct(min(kjarni_nu$value)), pct(max(kjarni_nu$value))
+))
 ```
 
-## Row
+::: {.rod .tvo}
 
-```{r, matarverd_thriggja}
-p_matur1 <- data_ls$matur_thriggja |> 
-  ggplot(aes(date, value, col = flokkur)) +
-  geom_line() +
-  theme_minimal() +
-  theme(text = element_text(size = text_size)) +
-  scale_color_manual(values = vr_litir) +
-  scale_y_continuous(labels = percent) +
-  labs(
-    x = NULL,
-    y = NULL,
-    title = "Matarverðbólga"
-  )
-
-vr_layout(p_matur1, tooltip_percent = TRUE)
+```{r}
+#| label: undirliggjandi-verdbolga
+kort(
+  "Kjarnavísitölur", 
+  linurit(kjarni, date, value, name, rodun = sort(unique(kjarni$name)), haed = 340),
+  undir = "12 mánaða breyting",
+  athugasemd = tagList(
+    tags$b("Kjarnavísitala 1: "), "VNV án búvöru, grænmetis, ávaxta og bensíns. ",
+    tags$b("2: "), "vísitala 1 án opinberrar þjónustu. ",
+    tags$b("4: "), "vísitala 2 án reiknaðrar húsaleigu. ",
+    tags$b("5: "), "VNV án orku og matvöru."
+  ),
+  heimild = heimild_hagstofa
+)
 ```
 
-```{r, matur_uppruni}
-p_matur2 <- data_ls$matur_uppruni |> 
-  ggplot(aes(date, value, col = flokkur)) +
-  geom_line() +
-  theme_minimal() +
-  theme(text = element_text(size = text_size)) +
-  scale_color_manual(values = vr_litir) +
-  scale_y_continuous(labels = percent) +
-  labs(
-    x = NULL,
-    y = NULL,
-    title = "Matarverðbólga - Innflutt og innlend"
-  )
-
-vr_layout(p_matur2, tooltip_percent = TRUE)
-```
-
-```{r, froop}
+```{r}
+#| label: froop
 froop_tbl <- data_ls$pbi_inflation_froop |>
   select(date, froop, non_froop, verdbolga) |>
-  set_names("date", "Keypt oft", "Keypt sjaldan", "Verbólga") |>
-  pivot_longer(cols = -date)
+  set_names("date", "Keypt oft", "Keypt sjaldan", "Verðbólga") |>
+  pivot_longer(cols = -date) |>
+  filter(!is.na(value))
+froop_endir <- max(froop_tbl$date)
 
-yr <- range(froop_tbl$value, na.rm = TRUE)
-yr[1] <- 0
-
-p5 <- ggplot(froop_tbl, aes(date, value, col = name)) +
-  annotate(
-    "rect",
-    xmin = as.Date("2024-08-01"),
-    xmax = as.Date("2025-09-01"),
-    ymin = yr[1],
-    ymax = yr[2],
-    fill = "grey80",
-    alpha = 0.3
-  ) +
-  annotate(
-  "text",
-  x = as.Date("2025-01-01"),
-  y = yr[2] - 0.05 * diff(yr),
-  label = str_wrap("Áhrif niðurfellingar á skólamáltíðum", width = 25),
-  hjust = 0,
-  vjust = 1,
-  colour = "grey30",
-  size = 4
-  ) + 
-  geom_line() +
-  labs(x = NULL, y = NULL, title = "Verðbólga eftir því hvort vara er keypt oft eða ekki") +
-  theme_minimal() +
-  theme(text = element_text(size = text_size)) +
-  scale_color_manual(values = vr_litir) +
-  scale_y_continuous(labels = percent)
-
-vr_layout(p5, tooltip_percent = TRUE)
-```
-
-# Framlag undirliða 12m
-
-```{r waterfall_12m_setup}
-isl_manudur <- c("janúar", "febrúar", "mars", "apríl", "maí", "júní",
-                  "júlí", "ágúst", "september", "október", "nóvember", "desember")
-
-# wf_12m_* eru notuð í fyrirsögnum (`r ...`) og í `eval: !expr` hér að neðan.
-# Þar eru villur EKKI gripnar af error: true, svo þessi kóðabútur má aldrei
-# mistakast: vanti gögn verða flipar "Engin gögn" og myndirnar eru ekki keyrðar.
-# ([1:3] fyllir sjálft upp með NA ef dagsetningar eru færri en 3.)
-wf_12m_dates <- tryCatch(
-  as.Date(sort(unique(data_ls$pbi_inflation_waterfall$date), decreasing = TRUE))[1:3],
-  error = function(e) as.Date(rep(NA, 3))
-)
-wf_12m_has <- !is.na(wf_12m_dates)
-wf_12m_labels <- ifelse(
-  wf_12m_has,
-  paste0(isl_manudur[month(wf_12m_dates)], " ", year(wf_12m_dates)),
-  "Engin gögn"
+kort(
+  "Verðbólga eftir því hve oft vara er keypt",
+  linurit(
+    froop_tbl, date, value, name, rodun = c("Verðbólga", "Keypt oft", "Keypt sjaldan"), haed = 340,
+    shapes = list(list(type = "rect", x0 = "2024-08-01", x1 = "2025-09-01", y0 = 0, y1 = 1,
+                       yref = "paper", fillcolor = "#5b6876", opacity = 0.09, line = list(width = 0), layer = "below")),
+    annotations = list(athugun("2024-08-15", 1, "Áhrif niðurfellingar<br>á skólamáltíðum", yref = "paper"))
+  ),
+  undir = "12 mánaða breyting",
+  athugasemd = if (froop_endir < nyjasta) paste0("Gögnin ná til ", man_ar(froop_endir), "."),
+  heimild = paste0(heimild_hagstofa, ", útreikningar VR")
 )
 ```
 
-## Row {.tabset}
+:::
 
-### `r wf_12m_labels[1]`
+```{r}
+#| label: uppruni
+# Flokkar sem ná yfir minnst tvö ár fara á línurit. Yngri flokkar (úr nýja
+# COICOP-flokkunarkerfinu) eru enn of stuttir fyrir línu og eru í töflunni.
+uppruni <- data_ls$pbi_inflation_uppruni |> ungroup() |> filter(!is.na(delta))
+langir <- uppruni |>
+  summarise(lengd = as.numeric(max(date) - min(date)), .by = flokkur) |>
+  filter(lengd > 700) |>
+  pull(flokkur)
 
-```{r waterfall_12m_1, results = 'asis'}
-#| eval: !expr wf_12m_has[1]
-d <- wf_12m_dates[1]
-wf_data <- data_ls$pbi_inflation_waterfall |> filter(date == d) |> drop_na(ahrif, verdbolga)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_data,
-    ahrif,
-    change_col = verdbolga,
-    title = paste("Framlag undirliða seinustu 12 mánuði -", wf_12m_labels[1]),
-    flip = TRUE,
-    total_value = sum(wf_data$ahrif),
-    label_digits = 2,
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_12m_1")
-```
-
-### `r wf_12m_labels[2]`
-
-```{r waterfall_12m_2, results = 'asis'}
-#| eval: !expr wf_12m_has[2]
-d <- wf_12m_dates[2]
-wf_data <- data_ls$pbi_inflation_waterfall |> filter(date == d) |> drop_na(ahrif, verdbolga)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_data,
-    ahrif,
-    change_col = verdbolga,
-    title = paste("Framlag undirliða seinustu 12 mánuði -", wf_12m_labels[2]),
-    flip = TRUE,
-    total_value = sum(wf_data$ahrif),
-    label_digits = 2,
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_12m_2")
-```
-
-### `r wf_12m_labels[3]`
-
-```{r waterfall_12m_3, results = 'asis'}
-#| eval: !expr wf_12m_has[3]
-d <- wf_12m_dates[3]
-wf_data <- data_ls$pbi_inflation_waterfall |> filter(date == d) |> drop_na(ahrif, verdbolga)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_data,
-    ahrif,
-    change_col = verdbolga,
-    title = paste("Framlag undirliða seinustu 12 mánuði -", wf_12m_labels[3]),
-    flip = TRUE,
-    total_value = sum(wf_data$ahrif),
-    label_digits = 2,
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_12m_3")
-```
-
-# Framlag undirliða 1m
-
-```{r waterfall_1m_setup}
-# wf_1m_dates/labels/has fyrst - þau eru notuð utan kóðabúta (sjá 12m að ofan)
-# og verða að vera til þótt wf_1m_data mistakist.
-wf_1m_dates <- wf_12m_dates
-wf_1m_labels <- wf_12m_labels
-wf_1m_has <- wf_12m_has
-wf_1m_data <- data_ls$pbi_inflation_waterfall |> drop_na(ahrif_1m)
-```
-
-## Row {.tabset}
-
-### `r wf_1m_labels[1]`
-
-```{r waterfall_1m_1, results = 'asis'}
-#| eval: !expr wf_1m_has[1]
-d <- wf_1m_dates[1]
-wf_d <- wf_1m_data |> filter(date == d) |> drop_na(ahrif_1m, verdbolga_1m)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_d,
-    ahrif_1m,
-    change_col = verdbolga_1m,
-    change_digits = 2,
-    title = paste("Framlag undirliða seinasta mánuð -", wf_1m_labels[1]),
-    flip = TRUE,
-    label_digits = 2,
-    total_value = sum(wf_d$ahrif_1m, na.rm = TRUE),
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_1m_1")
-```
-
-### `r wf_1m_labels[2]`
-
-```{r waterfall_1m_2, results = 'asis'}
-#| eval: !expr wf_1m_has[2]
-d <- wf_1m_dates[2]
-wf_d <- wf_1m_data |> filter(date == d) |> drop_na(ahrif_1m, verdbolga_1m)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_d,
-    ahrif_1m,
-    change_col = verdbolga_1m,
-    change_digits = 2,
-    title = paste("Framlag undirliða seinasta mánuð -", wf_1m_labels[2]),
-    flip = TRUE,
-    label_digits = 2,
-    total_value = sum(wf_d$ahrif_1m, na.rm = TRUE),
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_1m_2")
-```
-
-### `r wf_1m_labels[3]`
-
-```{r waterfall_1m_3, results = 'asis'}
-#| eval: !expr wf_1m_has[3]
-d <- wf_1m_dates[3]
-wf_d <- wf_1m_data |> filter(date == d) |> drop_na(ahrif_1m, verdbolga_1m)
-wf_toggle_pair(function(show_change) {
-  waterfall_plot(
-    wf_d,
-    ahrif_1m,
-    change_col = verdbolga_1m,
-    change_digits = 2,
-    title = paste("Framlag undirliða seinasta mánuð -", wf_1m_labels[3]),
-    flip = TRUE,
-    label_digits = 2,
-    total_value = sum(wf_d$ahrif_1m, na.rm = TRUE),
-    show_change = show_change
-  ) +
-      scale_y_continuous(labels = percent, expand = expansion(mult = c(0.06, 0.14)))
-}, "waterfall_1m_3")
-```
-
-# Hitakort
-
-```{r hitakort, fig.width = 16, fig.height = 8}
-data_ls$hitakort |>
-    ungroup() |>
-    ggplot(aes(date, vaegi, fill = haekkanir)) +
-    geom_col() +
-    geom_text(
-        data = ~filter(.x, date == max(date)),
-        aes(
-            x = max(date) + 30,  # Position 30 days after the last bar
-            label = scales::percent(vaegi, accuracy = 0.1)
-        ),
-        position = position_stack(vjust = 0.5),
-        hjust = 0,
-        size = 4
-    )+ 
-    scale_fill_manual(values = inflation_colors) +
-    theme_minimal() +
-    theme(
-        text = element_text(size = text_size),
-        legend.title = element_blank()
-    ) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Umfang verðhækkana - Hlutfall af neyslukörfu VNV flokkað eftir árshækkun."
-    ) +
-    scale_y_continuous(labels = percent)
-
-```
-
-# Undirflokkar
-
-## Row
-```{r, undirflokkar_1m, fig.width = 16, fig.height = 8}
-p_undir_1 <- data_ls$pbi_inflation_stoplarit_1m |>
-  drop_na() |>
-  mutate(merking = percent(value, accuracy = 0.1)) |>
-  ggplot(aes(fct_reorder(name, -value), value)) +
-  geom_col(fill = vr_litir[1]) +
-  geom_hline(yintercept = verdbolga_milli_manada, col = vr_litir[2]) +
-  geom_text(data = ~filter(.x, value >= 0),
-            aes(y = value, label = merking),
-            hjust = 1.05) +      # keep positive labels inside bar end
-  geom_text(data = ~filter(.x, value < 0),
-            aes(y = value, label = merking),
-            hjust = -0.05) +
-  labs(x = NULL, y = NULL, title = "1 mánaða verðbólga allra 2ja stafa undirliða") +
-  theme_minimal() +
-  theme(
-    text = element_text(size = text_size),
-    plot.title.position = "plot"
-  ) +
-  coord_flip(clip = "off") +
-  scale_y_continuous(
-    labels = percent,
-    expand = expansion(mult = c(0.02, 0.12))
+div(
+  class = "rod tvo",
+  kort(
+    "Verðbólga eftir uppruna",
+    linurit(
+      filter(uppruni, flokkur %in% langir), date, delta, flokkur, rodun = langir, haed = 340,
+      shapes = list(lodrett_strik("2025-12-01")),
+      annotations = list(athugun("2025-12-01", 1, "Nýtt<br>flokkunarkerfi", yref = "paper", xanchor = "right", align = "right", xshift = -4))
+    ),
+    undir = "12 mánaða breyting, flokkar með lengri sögu", heimild = heimild_hagstofa
+  ),
+  kort(
+    "Allir upprunaflokkar",
+    hitatafla(uppruni, flokkur, date, delta, manudir_fj = 6),
+    undir = "12 mánaða breyting síðustu mánuði", heimild = heimild_hagstofa
   )
-
-vr_layout(p_undir_1, textposition = c("middle right", "middle left"), title_x = 0, tooltip_percent = TRUE)
+)
 ```
 
+# Matarverðbólga {#matur data-hopur="Verðbólga"}
 
+```{r}
+#| label: matur-inngangur
+matur_nu <- data_ls$matur_thriggja |> ungroup() |> filter(date == max(date), !is.na(value)) |> arrange(desc(value))
+inngangur(sprintf(
+  "Mest hefur hækkað í flokknum „%s“, um %s á 12 mánuðum, en minnst í flokknum „%s“ (%s).",
+  first(matur_nu$flokkur), pct(first(matur_nu$value)), last(matur_nu$flokkur), pct(last(matur_nu$value))
+))
+```
 
-```{r, undirflokkar_12m, fig.width = 16, fig.height = 8}
-# Undirflokkar 12m
-if(all(is.na(data_ls$phi_inflation_undirflokkar$verdbolga))) {
-    data_ls$phi_inflation_undirflokkar$verdbolga <- verdbolga_total_value
+```{r}
+#| label: matarverd
+div(class = "rod", kort(
+  "Matvara eftir flokkum",
+  hitatafla(data_ls$matur_thriggja, flokkur, date, value, manudir_fj = 12),
+  undir = "12 mánaða breyting, raðað eftir nýjustu mælingu", heimild = heimild_hagstofa
+))
+```
+
+```{r}
+#| label: matur-uppruni
+div(class = "rod", kort(
+  "Innfluttur og innlendur matur",
+  hitatafla(data_ls$matur_uppruni, flokkur, date, value, manudir_fj = 12),
+  undir = "12 mánaða breyting", heimild = heimild_hagstofa
+))
+```
+
+# Framlag undirliða {#framlag data-hopur="Undirliðir"}
+
+```{r}
+#| label: framlag
+framlag_dags <- sort(unique(data_ls$pbi_inflation_waterfall$date), decreasing = TRUE)
+framlag_dags <- head(as.Date(framlag_dags), 3)
+
+framlag_gogn <- function(d, timabil) {
+  t <- data_ls$pbi_inflation_waterfall |> ungroup() |> filter(date == d)
+  t <- if (timabil == "12 mánuðir") transmute(t, undirflokkur, ahrif, breyting = verdbolga)
+       else transmute(t, undirflokkur, ahrif = ahrif_1m, breyting = verdbolga_1m)
+  t |> drop_na() |> arrange(desc(ahrif))
 }
-
-p_undir_2 <- data_ls$phi_inflation_undirflokkar |> 
-    mutate(
-        merking = percent(value, accuracy = 0.1),
-        merking_pos = if_else(value >= 0, value + 0.0075, value -0.0075)
-        ) |> 
-    drop_na() |> 
-    ggplot(aes(fct_reorder(name, -value),  value)) + 
-    geom_col(fill = vr_litir[1]) + 
-    geom_hline(aes(yintercept = verdbolga_total_value), col = vr_litir[2]) +
-    geom_text(aes(y = merking_pos, label = merking)) + 
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "12 mánaða verðbólga allra 2ja stafa undirliða"
-    ) +
-    theme_minimal() +
-    theme(
-    text = element_text(size = text_size),
-    plot.title.position = "plot"
-    ) +
-    coord_cartesian(clip = "off") +
-    coord_flip() +
-    scale_y_continuous(label = percent)
-
-vr_layout(p_undir_2, title_x = 0, tooltip_percent = TRUE)
-```
-
-
-# Top 10 listinn
-
-## Row
-```{r top10_12m}
-p_top10_12m <- data_ls$top_12m |> 
-    mutate(
-        merking = percent(infl_12m, accuracy = 0.10),
-        merking_pos = if_else(infl_12m >= 0, infl_12m + 0.01, infl_12m - 0.01)
-    ) |> 
-    ggplot(aes(fct_reorder(flokkur, infl_12m), infl_12m)) +
-    geom_col(fill = valuebox_litir[2]) +
-    geom_text(aes(label = merking, y = merking_pos)) + 
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Mestu hækkanir seinustu 12 mánuði"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    coord_flip(ylim = c(NA_real_, 0.4))
-
-vr_layout(p_top10_12m, title_x = 0, tooltip_percent = TRUE)
-
-```
-
-
-```{r, bottom10_12m}
-p_botn_12m <- data_ls$botn_12m |> 
-    mutate(
-        merking = percent(infl_12m, accuracy = 0.10),
-        merking_pos = if_else(infl_12m >= 0, infl_12m + 0.01, infl_12m - 0.01)
-    ) |> 
-    ggplot(aes(fct_reorder(flokkur, infl_12m), infl_12m)) +
-    geom_col(fill = valuebox_litir[1]) +
-    geom_text(aes(label = merking, y = merking_pos)) + 
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Mestu lækkanir seinustu 12 mánuði"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    coord_flip()
-
-vr_layout(p_botn_12m, title_x = 0, tooltip_percent = TRUE)
-```
-
-
-## Row
-
-```{r, top10_1m}
-p_top10_1m <- data_ls$top_1m |> 
-    mutate(
-        merking = percent(infl_1m, accuracy = 0.10),
-        merking_pos = if_else(infl_1m >= 0, infl_1m + 0.01, infl_1m - 0.01)
-    ) |> 
-    ggplot(aes(fct_reorder(flokkur, infl_1m), infl_1m)) +
-    geom_col(fill = valuebox_litir[2]) +
-    geom_text(aes(label = merking, y = merking_pos)) + 
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Mestu hækkanir milli mánaða"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    coord_flip()
-
-vr_layout(p_top10_1m, title_x = 0, tooltip_percent = TRUE)
-
-```
-
-```{r, botn10_1m}
-p_botn_1m <- data_ls$botn_1m |> 
-    mutate(
-        merking = percent(infl_1m, accuracy = 0.10),
-        merking_pos = if_else(infl_1m >= 0, infl_1m + 0.01, infl_1m - 0.01)
-    ) |> 
-    ggplot(aes(fct_reorder(flokkur, infl_1m), infl_1m)) +
-    geom_col(fill = valuebox_litir[1]) +
-    geom_text(aes(label = merking, y = merking_pos)) + 
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Mestu lækkanir milli mánaða"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    coord_flip()
-
-vr_layout(p_botn_1m, title_x = 0, tooltip_percent = TRUE)
-```
-
-
-# Samræmd vísitala
-
-## Row
-
-```{r, samræmd data prep}
-hicp_diff_tbl <- data_ls$pbi_inflation_hicp |> 
-    filter(flokkur == "TOTAL") |> 
-    arrange(date, country) |> 
-    group_by(country) |> 
-    mutate(infl_diff = infl - lag(infl)) |> 
-    filter(date == max(date, na.rm = TRUE)) |> 
-    select(country, infl_diff)
-
-hicp_infl_tbl <- data_ls$pbi_inflation_hicp |> 
-    filter(date == max(date)) |> 
-    select(country, infl) |> 
-    mutate(infl = percent(infl, accuracy = 0.1))
-
-get_country_diff <- function(land) {
-    hicp_diff_tbl |> 
-    filter(country == land) |> 
-    pull(infl_diff)
-}
-
-get_country_hicp <- function(land) {
-    hicp_infl_tbl |> 
-    filter(country == land) |> 
-    pull(infl)
-}
-
-# Ísland
-hicp_island_diff <- get_country_diff("Ísland")
-hicp_island_infl <- get_country_hicp("Ísland")
-
-# Danmörk
-hicp_dk_diff <- get_country_diff("Danmörk")
-hicp_dk_infl <- get_country_hicp("Danmörk")
-
-# Noregur
-hicp_no_diff <- get_country_diff("Noregur")
-hicp_no_infl <- get_country_hicp("Noregur")
-
-# Finnland
-hicp_fi_diff <- get_country_diff("Finnland")
-hicp_fi_infl <- get_country_hicp("Finnland")
-
-# Svíþjóð
-hicp_se_diff <- get_country_diff("Svíþjóð")
-hicp_se_infl <- get_country_hicp("Svíþjóð")
-
-# Evrópa
-hicp_eu_diff <- get_country_diff("EU")
-hicp_eu_infl <- get_country_hicp("EU")
-
-```
-
-```{r, hicp_island}
-#| content: valuebox
-#| title: "Ísland"
-list(
-    icon = case_when(
-        hicp_island_diff < 0 ~ "arrow-down",
-        hicp_island_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_island_diff < 0 ~ valuebox_litir[1],
-        hicp_island_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_island_infl
-)
-
-```
-
-```{r, hicp_dk}
-#| content: valuebox
-#| title: "Danmörk"
-list(
-    icon = case_when(
-        hicp_dk_diff < 0 ~ "arrow-down",
-        hicp_dk_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_dk_diff < 0 ~ valuebox_litir[1],
-        hicp_dk_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_dk_infl
-)
-```
-
-```{r, hicp_noregur}
-#| content: valuebox
-#| title: "Noregur"
-list(
-    icon = case_when(
-        hicp_no_diff < 0 ~ "arrow-down",
-        hicp_no_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_no_diff < 0 ~ valuebox_litir[1],
-        hicp_no_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_no_infl
-)
-```
-
-```{r, hicp_svíþjóð}
-#| content: valuebox
-#| title: "Svíþjóð"
-list(
-    icon = case_when(
-        hicp_se_diff < 0 ~ "arrow-down",
-        hicp_se_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_se_diff < 0 ~ valuebox_litir[1],
-        hicp_se_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_se_infl
-)
-```
-
-```{r, hicp_finnland}
-#| content: valuebox
-#| title: "Finnland"
-list(
-    icon = case_when(
-        hicp_fi_diff < 0 ~ "arrow-down",
-        hicp_fi_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_fi_diff < 0 ~ valuebox_litir[1],
-        hicp_fi_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_fi_infl
-)
-```
-
-```{r, hicp_EU}
-#| content: valuebox
-#| title: "Evrusvæðið"
-list(
-    icon = case_when(
-        hicp_eu_diff < 0 ~ "arrow-down",
-        hicp_eu_diff > 0 ~ "arrow-up",
-        TRUE ~ "dash"
-        ),
-    color = 
-        case_when(
-        hicp_eu_diff < 0 ~ valuebox_litir[1],
-        hicp_eu_diff > 0 ~ valuebox_litir[2],
-        TRUE ~ valuebox_litir[3]
-        ),
-    value = hicp_eu_infl
-)
-```
-
-## Row
-
-```{r, hicp_12m}
-p6 <- data_ls$pbi_inflation_hicp |> 
-    ggplot(aes(date, infl, col = country)) + 
-    geom_line() +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_y_continuous(labels = percent) +
-    scale_color_manual(values = vr_litir) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "12 mánaða verðbólga"
-    )
-
-vr_layout(p6, tooltip_percent = TRUE)
-```
-
-```{r, hicp_3m}
-date_from_3m_hicp <- floor_date(today(), "month") - years(2)
-
-p7 <- data_ls$pbi_inflation_hicp |> 
-    filter(date >= date_from_3m_hicp) |> 
-    ggplot(aes(date, infl_3m, col = country)) + 
-    geom_line() +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    scale_y_continuous(labels = percent) +
-    scale_color_manual(values = vr_litir) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "3ja mánaða verðbólga"
-    )
-
-vr_layout(p7)
-```
-
-# Samræmd vísitala - Undirflokkar
-
-## Row
-
-```{r, hicp_undirflokkar_12m}
-p8 <- data_ls$pbi_inflation_hicp_undirflokkar |> 
-    mutate(
-        key = if_else(country == "Ísland", "isl", "other"),
-        merking = percent(infl, accuracy = 0.1)
-        ) |> 
-    ggplot(aes(country, infl, fill = key, label = merking)) + 
-    geom_col() + 
-    facet_wrap(~ flokkur, nrow = 1) + 
-    coord_flip() +
-    geom_text(position = position_nudge(y = 0.005)) + 
-    scale_fill_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Undirflokkar - 12 mánaða verðbólga"
-    ) +
-    scale_y_continuous(labels = percent)
-
-vr_layout(p8)
-```
-
-## Row
-
-```{r, hicp_undirflokkar_3m}
-p9 <- data_ls$pbi_inflation_hicp_undirflokkar |> 
-    mutate(
-        key = if_else(country == "Ísland", "isl", "other"),
-        merking = percent(infl_3m, accuracy = 0.1)
-        ) |> 
-    ggplot(aes(country, infl_3m, fill = key, label = merking)) + 
-    geom_col() + 
-    facet_wrap(~ flokkur, nrow = 1) + 
-    coord_flip() +
-    geom_text(position = position_nudge(y = 0.005)) + 
-    scale_fill_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Undirflokkar - 3ja mánaða verðbólga"
-    ) +
-    scale_y_continuous(labels = percent)
-
-vr_layout(p9)
-```
-
-# Alþjóðlegur samanburður
-
-## Row
-
-```{r, althjodlegur_samanburdur_plot}
-altjodlegar_upplysingar_tbl <- data_ls$althjodlegur
-
-p_altjod <- altjodlegar_upplysingar_tbl |>
-  mutate(country = fct_reorder(country, real_policy_rate)) |>
-  pivot_longer(cols = c(rate_numeric, cpi_yoy), 
-               names_to = "measure", values_to = "value") |>
-  ggplot(aes(x = value, y = country, colour = measure)) +
-  geom_point(size = 3) +
-  geom_segment(
-    data = altjodlegar_upplysingar_tbl |> 
-      mutate(country = fct_reorder(country, real_policy_rate)),
-    aes(x = cpi_yoy, xend = rate_numeric, 
-        y = country, yend = country),
-    colour = "grey60", inherit.aes = FALSE
-  ) +
-  scale_x_continuous(labels = scales::percent_format(accuracy = 0.1)) +
-  scale_colour_manual(
-    values = c("rate_numeric" = "#2563eb", "cpi_yoy" = "#dc2626"),
-    labels = c("rate_numeric" = "Stýrivextir", "cpi_yoy" = "Verðbólga (12m)")
-  ) +
-  labs(
-    title = "Stýrivextir og verðbólga — alþjóðlegur samanburður",
-    x = NULL, y = NULL, colour = NULL
-  ) +
-  theme_minimal(base_size = 13) +
-  theme(legend.position = "top")
-
-p_altjod_out <- vr_layout(p_altjod, tooltip_percent = TRUE)
-label_map <- c("rate_numeric" = "Stýrivextir", "cpi_yoy" = "Verðbólga (12m)")
-for (i in seq_along(p_altjod_out$x$data)) {
-  tr <- p_altjod_out$x$data[[i]]
-  if (!is.null(tr$name) && tr$name %in% names(label_map)) {
-    p_altjod_out$x$data[[i]]$name <- label_map[[tr$name]]
-  }
-  if (!is.null(tr$text)) {
-    tt <- tr$text
-    tt <- gsub("rate_numeric", "Stýrivextir", tt, fixed = TRUE)
-    tt <- gsub("cpi_yoy", "Verðbólga (12m)", tt, fixed = TRUE)
-    p_altjod_out$x$data[[i]]$text <- tt
-  }
-  if (!is.null(tr$hovertext)) {
-    ht <- tr$hovertext
-    ht <- gsub("rate_numeric", "Stýrivextir", ht, fixed = TRUE)
-    ht <- gsub("cpi_yoy", "Verðbólga (12m)", ht, fixed = TRUE)
-    p_altjod_out$x$data[[i]]$hovertext <- ht
-  }
-}
-p_altjod_out
-```
-
-
-```{r, althjodlegur_samanburdur_tafla}
-
-altjodlegar_upplysingar_tbl |>
-  arrange(desc(real_policy_rate)) |>
-  gt() |>
-  fmt_percent(columns = c(rate_numeric, cpi_yoy, real_policy_rate, yield_10y), 
-              decimals = 2) |>
-  cols_label(
-    country = "Land",
-    rate_numeric = "Stýrivextir",
-    cpi_yoy = "Verðbólga",
-    real_policy_rate = "Raunstýrivextir",
-    yield_10y = "10 ára ávöxtunarkrafa"
-  ) |>
-  tab_header(title = "Alþjóðlegur vaxtasamanburður") |>
-  data_color(
-    columns = real_policy_rate,
-    palette = c("#dc2626", "white", "#2563eb")
+framlag_tafla <- function(d, timabil) {
+  t <- framlag_gogn(d, timabil)
+  if (nrow(t) == 0) return(tags$p(class = "villa", "Engin gögn fyrir þennan mánuð."))
+  sulutafla(
+    t$undirflokkur, t$ahrif,
+    dalkar = list("Framlag (prósentustig)" = pst(t$ahrif, 2),
+                  "Verðbreyting" = pct(t$breyting, if (timabil == "12 mánuðir") 1 else 2)),
+    samtals = list(heiti = paste0("Verðbólga alls, ", man_ar(d)), gildi = pst(sum(t$ahrif), 2))
   )
+}
+
+timabil <- c("12 mánuðir", "1 mánuður")
+spjold <- expand_grid(t = timabil, i = seq_along(framlag_dags)) |>
+  pmap(function(t, i) list(
+    lykill = c(t, man_ar(framlag_dags[i])),
+    efni = framlag_tafla(framlag_dags[i], t)
+  ))
+stort <- framlag_gogn(framlag_dags[1], "12 mánuðir")
+
+tagList(
+  inngangur(sprintf(
+    "Fimm stærstu liðirnir skýra %s af %s prósentustigum verðbólgunnar í %s. Framlag ræðst bæði af verðbreytingu liðarins og vægi hans í neyslukörfunni.",
+    pst(sum(head(stort$ahrif, 5))), pst(sum(stort$ahrif)), man_ar(framlag_dags[1])
+  )),
+  vixlkort(
+    "Framlag undirliða til verðbólgu",
+    val = list("Tímabil" = timabil, "Mánuður" = man_ar(framlag_dags)),
+    spjold = spjold, class = "framlag",
+    undir = "Bentu á lið til að sjá hvað er í honum",
+    auka = tags$label(class = "hak", tags$input(type = "checkbox", class = "syna-breytingu", checked = NA),
+                      "Sýna verðbreytingu undirliða"),
+    heimild = paste0(heimild_hagstofa, ", útreikningar VR")
+  )
+)
 ```
 
-# Húsnæðismarkaðurinn
+# Umfang verðhækkana {#umfang data-hopur="Undirliðir"}
 
-## Row
+```{r}
+#| label: umfang
+umfang <- data_ls$hitakort |>
+  ungroup() |>
+  mutate(haekkanir = as.character(haekkanir)) |>
+  arrange(date)
+umfang_nu <- umfang |> filter(date == max(date))
+hlutur <- function(f) sum(umfang_nu$vaegi[umfang_nu$haekkanir %in% f])
 
-```{r, husnaedis_lidur_vnv}
-p10 <- data_ls$pbi_inflation_husnaedisverd |>
-    ggplot(aes(date, infl, col = lidur)) +
-    geom_line() +
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Húsnæði, hiti og rafmagn"
-    ) +
-    scale_color_manual(values = vr_litir) +
-    scale_y_continuous(labels = percent)
-
-vr_layout(p10, tooltip_percent = TRUE)
-```
-
-```{r, vextir_fasteignalana}
-p11 <- data_ls$pbi_inflation_husnaaedisvextir |> 
-    pivot_longer(cols = -date) |> 
-    ggplot(aes(date, value, col = name)) + 
-    geom_line() + 
-    theme_minimal() +
-    theme(text = element_text(size = text_size)) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Vextir fasteignalána og stýrivexti"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_color_manual(values = vr_litir)
-
-vr_layout(p11, tooltip_percent = TRUE)
-```
-
-## Row
-
-```{r, ny_utlan}
-p12 <- data_ls$pbi_inflation_utlan_ny |> 
-    ggplot(aes(date, value, fill = name)) + 
-    geom_col() +
-    scale_fill_manual(values = vr_litir) +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Ný útlán lífeyrissjóða og innlánsstofnana"
-    ) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-vr_layout(p12)
-```
-
-```{r, útlánastabbi}
-p13 <- data_ls$pbi_inflation_utlanastabbi |> 
-    ggplot(aes(date, share, fill = name)) + 
-    geom_area() +
-    geom_hline(yintercept = 0.5, linetype = "dashed") + 
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Staða útlána"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_fill_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-vr_layout(p13)
-```
-
-# Væntingar og gjaldeyrismarkaður
-
-## Row
-
-```{r, verðbólguvæntingar}
-p14 <- data_ls$pbi_inflation_vaentingar |> 
-    ggplot(aes(date, value, col = key)) + 
-    geom_line() + 
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Verðbólguvæntingar"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_color_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-vr_layout(p14, tooltip_percent = TRUE)
-```
-
-```{r, verðbólguvæntingar_skuldabréf}
-p15 <- data_ls$pbi_inflation_vaentingar_skuldabrefamarkadur |> 
-    ggplot(aes(date, value, col = key)) + 
-    geom_line() +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Verðbólguálaga á skuldabréfamarkaði"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_color_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-vr_layout(p15, tooltip_percent = TRUE)
-```
-
-## Row
-
-```{r, gjaldmiðlar}
-p16 <- data_ls$pbi_inflation_gengi |> 
-    ungroup() |> 
-    ggplot(aes(date, value, col = name)) +
-    geom_line() +
-    labs(
-        x = NULL,
-        y = NULL,
-        title = "Gengi gjaldmiðla"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_color_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-vr_layout(p16)
-```
-
-```{r, inngrip_si}
-inngrip_use_tbl <- data_ls$pbi_inflation_inngrip |> 
-    select(date, kaup_hlutfall_velta, EURISK) |> 
-    set_names("date", "inngrip", "gengi")
-
-p17_a <- inngrip_use_tbl |> 
-    ggplot(aes(date, gengi)) + 
-    geom_line() +
-    labs(
-        x = NULL,
-        y = NULL
-        #title = "Gengi Evru"
-    ) +
-    scale_color_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-p17_b <- inngrip_use_tbl |> 
-    ggplot(aes(date, inngrip)) + 
-    geom_line() + 
-    labs(
-        x = NULL,
-        y = NULL
-        #title = "Kaup seðlabankans á gjaldeyrismarkaði, hlutfall af heildarveltu"
-    ) +
-    scale_y_continuous(labels = percent) + 
-    scale_color_manual(values = vr_litir) +
-    theme_minimal() +
-    theme(text = element_text(size = text_size))
-
-p17_a_plotly <- ggplotly(p17_a)
-p17_b_plotly <- ggplotly(p17_b)
-
-p17_plotly <- subplot(
-  p17_a_plotly,
-  p17_b_plotly,
-  nrows = 2,
-  shareX = TRUE,
-  titleX = TRUE,
-  titleY = TRUE
+p_umfang <- plot_ly(height = 520)
+for (f in names(litir_umfang)) {
+  p_umfang <- add_bars(
+    p_umfang, data = filter(umfang, haekkanir == f), x = ~date, y = ~vaegi, name = f,
+    marker = list(color = litir_umfang[[f]]), hovertemplate = paste0("%{y:.1%}<extra>", f, "</extra>")
+  )
+}
+p_umfang <- vr_layout(p_umfang, barmode = "stack", bargap = 0.12, yaxis = list(range = c(0, 1)))
+attr(p_umfang, "skyring") <- skyringartafla(
+  names(litir_umfang), litir_umfang, pct(map_dbl(names(litir_umfang), hlutur)), form = "reitur"
 )
 
-p17_plotly |>
-  layout(
-    # add subplot-specific titles
+tagList(
+  inngangur(sprintf(
+    "Vörur og þjónusta sem hafa hækkað um meira en 5%% á einu ári vega %s af neyslukörfunni í %s. Liðir sem hafa lækkað í verði vega %s.",
+    pct(hlutur(c("5-7,5%", "7,5%-10%", "Meira en 10%")), 0), man_ar(max(umfang$date)), pct(hlutur("Verðlækkun"), 0)
+  )),
+  kort("Hlutfall neyslukörfunnar eftir árshækkun", p_umfang,
+       undir = paste0("Vægi í vísitölu neysluverðs, flokkað eftir 12 mánaða verðbreytingu. Tölur eiga við ", man_ar(max(umfang$date)), "."),
+       heimild = paste0(heimild_hagstofa, ", útreikningar VR"))
+)
+```
+
+# Verðbreyting undirliða {#undirflokkar data-hopur="Undirliðir"}
+
+```{r}
+#| label: undirflokkar
+undirflokkakort <- function(tbl, heild, titill, stafir) {
+  t <- tbl |> ungroup() |> select(name, value) |> drop_na() |> arrange(desc(value))
+  kort(
+    titill,
+    sulutafla(t$name, t$value, dalkar = list("Breyting" = pct(t$value, stafir)),
+              vidmid = heild, vidmid_texti = paste("Verðbólga", pct(heild, stafir))),
+    undir = "Allir tveggja stafa undirliðir, raðað eftir stærð. Bentu á lið til að sjá hvað er í honum.", heimild = heimild_hagstofa
+  )
+}
+tagList(
+  inngangur("Verðbreyting hvers undirliðar óháð vægi hans í neyslukörfunni. Strikalínan sýnir verðbólgu í heild."),
+  div(
+    class = "rod tvo",
+    undirflokkakort(data_ls$phi_inflation_undirflokkar, valuebox$verdbolga, "Síðustu 12 mánuðir", 1),
+    undirflokkakort(data_ls$pbi_inflation_stoplarit_1m, valuebox$milli_manada, "Síðasti mánuður", 1)
+  )
+)
+```
+
+# Mestu verðbreytingar {#topp10 data-hopur="Undirliðir"}
+
+```{r}
+#| label: topp10
+topplisti <- function(tbl, dalkur, titill, laekkun = FALSE) {
+  t <- tbl |> ungroup() |> transmute(flokkur, v = .data[[dalkur]]) |> drop_na()
+  t <- if (laekkun) arrange(t, v) else arrange(t, desc(v))
+  # Einstaka útgildi (t.d. nýtt gjald) má ekki þjappa öllum hinum súlunum saman
+  hamark <- NULL
+  if (!laekkun && nrow(t) > 2 && t$v[1] > 2.5 * t$v[2]) hamark <- t$v[2] * 1.25
+  kort(
+    titill,
+    sulutafla(t$flokkur, t$v, dalkar = list("Breyting" = pct(t$v)), hamark = hamark),
+    athugasemd = if (!is.null(hamark)) paste0("Súlan fyrir „", t$flokkur[1], "“ er klippt þar sem hækkunin er langt umfram aðra liði."),
+    heimild = heimild_hagstofa
+  )
+}
+tagList(
+  inngangur(sprintf("Tíu liðir sem hækkuðu mest og tíu sem lækkuðu mest, miðað við %s.", man_ar(nyjasta))),
+  div(
+    class = "rod tvo",
+    topplisti(data_ls$top_12m, "infl_12m", "Mestu hækkanir síðustu 12 mánuði"),
+    topplisti(data_ls$botn_12m, "infl_12m", "Mestu lækkanir síðustu 12 mánuði", laekkun = TRUE),
+    topplisti(data_ls$top_1m, "infl_1m", "Mestu hækkanir milli mánaða"),
+    topplisti(data_ls$botn_1m, "infl_1m", "Mestu lækkanir milli mánaða", laekkun = TRUE)
+  )
+)
+```
+
+# Samræmd vísitala neysluverðs {#hicp data-hopur="Samanburður" data-nav="Samræmd vísitala"}
+
+```{r}
+#| label: hicp-lykiltolur
+# Gögnin eru fyrir Evrópusambandið (EU27_2020), ekki evrusvæðið
+hicp <- data_ls$pbi_inflation_hicp |>
+  ungroup() |>
+  filter(flokkur == "TOTAL") |>
+  mutate(country = if_else(country == "EU", "ESB", country))
+lond <- c("Ísland", "ESB", "Danmörk", "Noregur", "Svíþjóð", "Finnland")
+
+hicp_nu <- hicp |>
+  arrange(date) |>
+  group_by(country) |>
+  mutate(diff = infl - lag(infl)) |>
+  filter(!is.na(infl)) |>
+  slice_max(date, n = 1) |>
+  ungroup()
+hicp_gildi <- function(land, d = "infl") hicp_nu[[d]][match(land, hicp_nu$country)]
+
+tagList(
+  inngangur(sprintf(
+    "Samræmd vísitala Eurostat er sambærileg milli landa en undanskilur reiknaða húsaleigu. Í %s mældist hún %s á Íslandi og %s í ESB.",
+    man_ar(max(hicp_nu$date)), pct(hicp_gildi("Ísland")), pct(hicp_gildi("ESB"))
+  )),
+  tagAppendAttributes(
+    do.call(lykiltolur, lapply(intersect(lond, hicp_nu$country), function(l) {
+      lykiltala(l, pct(hicp_gildi(l)), paste(pst(abs(hicp_gildi(l, "diff"))), "pr.st. milli mánaða"),
+                stefna = round(hicp_gildi(l, "diff"), 3), class = if (l == "Ísland") "ahersla")
+    })),
+    class = "smaar"
+  )
+)
+```
+
+::: {.rod .tvo}
+
+```{r}
+#| label: hicp-12m
+kort("12 mánaða verðbólga",
+     linurit(hicp, date, infl, country, rodun = lond, breidd = c("Ísland" = 3.5)),
+     undir = "Samræmd vísitala neysluverðs", heimild = "Eurostat")
+```
+
+```{r}
+#| label: hicp-3m
+kort("3 mánaða verðbólga",
+     linurit(filter(hicp, date >= floor_date(today(), "month") - years(2)),
+             date, infl_3m, country, rodun = lond, breidd = c("Ísland" = 3.5)),
+     undir = "Breyting á þremur mánuðum, síðustu tvö ár", heimild = "Eurostat")
+```
+
+:::
+
+```{r}
+#| label: hicp-munur
+# Borið saman í sama mánuði, því samræmda vísitalan birtist síðar
+isl_dags <- hicp_nu$date[match("Ísland", hicp_nu$country)]
+vnv_sama <- data_ls$pbi_inflation_verdbolga |> filter(flokkur == "Verðbólga", date == isl_dags) |> pull(verdbolga)
+leiga_vaegi <- data_ls$innihald_flokka$vaegi[match("042", data_ls$innihald_flokka$kodi)]
+munur <- list(
+  c("Reiknuð húsaleiga (kostnaður við að búa í eigin húsnæði)", "Ekki með",
+    if (length(leiga_vaegi) == 1 && !is.na(leiga_vaegi)) paste0("Með, vegur ", pct(leiga_vaegi)) else "Með"),
+  c("Neysla erlendra ferðamanna á Íslandi", "Með", "Ekki með"),
+  c("Neysla fólks sem býr á stofnunum", "Með", "Ekki með"),
+  c("Ferðir, gisting og veitingar", "Meira vægi", "Minna vægi"),
+  if (length(vnv_sama) == 1) c(paste("Verðbólga á Íslandi í", man_ar(isl_dags)), pct(hicp_gildi("Ísland")), pct(vnv_sama))
+)
+div(class = "rod", kort(
+  "Hvernig er samræmda vísitalan frábrugðin vísitölu neysluverðs?",
+  tags$table(
+    class = "munur",
+    tags$thead(tags$tr(tags$td(), tags$th(scope = "col", "Samræmd vísitala"), tags$th(scope = "col", "Vísitala neysluverðs"))),
+    tags$tbody(lapply(compact(munur), function(r) tags$tr(tags$th(scope = "row", r[1]), tags$td(r[2]), tags$td(r[3]))))
+  ),
+  undir = "Báðar byggja á sömu verðmælingum en ná ekki yfir sömu neyslu og vægi liða er því ólíkt",
+  heimild = "Hagstofa Íslands og Eurostat"
+))
+```
+
+```{r}
+#| label: hicp-undirflokkar
+hicp_undir <- data_ls$pbi_inflation_hicp_undirflokkar |>
+  ungroup() |>
+  mutate(country = if_else(country == "EU", "ESB", country))
+hicp_spjald <- function(dalkur) {
+  t <- hicp_undir |> transmute(flokkur, country, v = .data[[dalkur]]) |> drop_na()
+  kvardi <- range(t$v)
+  div(class = "fjorar", lapply(unique(t$flokkur), function(f) {
+    tf <- filter(t, flokkur == f) |> arrange(desc(v))
+    div(`data-heiti` = f, tags$h4(f), sulutafla(
+      tf$country, tf$v, dalkar = list("Breyting" = pct(tf$v)), kvardi = kvardi, aherslurod = "Ísland",
+      litur = if_else(tf$country == "Ísland", lit_aherslu, lit_dauft), fyrirsogn = "Land"
+    ))
+  }))
+}
+vixlkort(
+  "Undirflokkar samræmdrar vísitölu",
+  val = list("Tímabil" = c("12 mánuðir", "3 mánuðir")),
+  spjold = list(list(lykill = "12 mánuðir", efni = hicp_spjald("infl")),
+                list(lykill = "3 mánuðir", efni = hicp_spjald("infl_3m"))),
+  undir = paste0("Verðbreyting eftir löndum í ", man_ar(max(hicp_undir$date)), ". Sami kvarði er á öllum flokkum."),
+  heimild = "Eurostat"
+)
+```
+
+# Alþjóðlegur samanburður {#althjodlegt data-hopur="Samanburður" data-nav="Vextir og verðbólga"}
+
+```{r}
+#| label: althjodlegur-samanburdur
+alth <- data_ls$althjodlegur |> ungroup() |> arrange(desc(real_policy_rate))
+alth_bil <- range(c(0, alth$rate_numeric, alth$cpi_yoy), na.rm = TRUE)
+alth_st  <- function(v) round((v - alth_bil[1]) / diff(alth_bil) * 100, 2)
+lit_vextir <- litir[1]; lit_verdb <- litir[2]
+punktur <- function(v, litur) if (!is.na(v)) tags$b(style = sprintf("left:%s%%;background:%s", alth_st(v), litur))
+
+# Hvenær gildin eiga við: algengasti mánuðurinn og löndin sem víkja frá honum.
+# (Dagsetningarnar vantar í skrár frá því fyrir desember 2026.)
+timi_gilda <- function(heiti, dalkur) {
+  if (!dalkur %in% names(alth) || all(is.na(alth[[dalkur]]))) return(NULL)
+  m <- format(as.Date(alth[[dalkur]]), "%Y-%m-01")
+  algengast <- names(which.max(table(m)))
+  onnur <- which(!is.na(m) & m != algengast)
+  onnur <- onnur[order(m[onnur], decreasing = TRUE)]
+  fravik <- vapply(split(onnur, factor(m[onnur], unique(m[onnur]))), function(i) {
+    paste0(paste(alth$country[i], collapse = ", "), " (", man_ar(as.Date(m[i[1]])), ")")
+  }, "")
+  paste0(heiti, " er frá ", man_ar(as.Date(algengast)),
+         if (length(onnur)) paste0(", nema ", paste(fravik, collapse = ", ")), ".")
+}
+# Stýrivextir eru sóttir daglega; aðeins er tekið fram ef það hefur brugðist.
+gamlir_vextir <- if ("rate_date" %in% names(alth)) {
+  gomul <- is.na(alth$rate_date) | as.Date(alth$rate_date) < max(as.Date(alth$rate_date), na.rm = TRUE) - 21
+  if (any(gomul)) paste0("Stýrivextir gætu verið úreltir: ", paste(alth$country[gomul], collapse = ", "), ".")
+}
+
+isl <- which(alth$country == "Ísland")
+tagList(
+  if (length(isl) == 1) inngangur(sprintf(
+    "Raunstýrivextir á Íslandi eru %s: stýrivextir eru %s og 12 mánaða verðbólga %s.",
+    pct(alth$real_policy_rate[isl]), pct(alth$rate_numeric[isl], 2), pct(alth$cpi_yoy[isl])
+  )),
+  kort(
+    "Stýrivextir, verðbólga og raunvextir",
+    div(class = "skrun", tags$table(
+      class = "landatafla",
+      tags$thead(tags$tr(
+        tags$th(scope = "col", "Land"),
+        tags$th(scope = "col", class = "sula lodd", tags$ul(
+          class = "skyring", style = "margin:0 0 0 -6px",
+          tags$li(tags$span(class = "lykill punktur", style = paste0("--litur:", lit_vextir, ";display:inline-block;margin:0 6px")), "Stýrivextir"),
+          tags$li(tags$span(class = "lykill punktur", style = paste0("--litur:", lit_verdb, ";display:inline-block;margin:0 6px")), "Verðbólga")
+        )),
+        lapply(c("Stýrivextir", "Verðbólga (12 mán.)", "Raunstýrivextir", "10 ára ávöxtunarkrafa"),
+               function(h) tags$th(scope = "col", class = "tala", h))
+      )),
+      tags$tbody(lapply(seq_len(nrow(alth)), function(i) {
+        r <- alth[i, ]
+        baedi <- !is.na(r$rate_numeric) && !is.na(r$cpi_yoy)
+        tags$tr(
+          class = if (r$country == "Ísland") "ahersla",
+          tags$th(scope = "row", r$country),
+          tags$td(class = "sula lodd", div(
+            class = "bil",
+            if (baedi) tags$u(style = sprintf(
+              "left:%s%%;width:%s%%", alth_st(min(r$rate_numeric, r$cpi_yoy)),
+              alth_st(max(r$rate_numeric, r$cpi_yoy)) - alth_st(min(r$rate_numeric, r$cpi_yoy))
+            )),
+            punktur(r$cpi_yoy, lit_verdb), punktur(r$rate_numeric, lit_vextir)
+          )),
+          tags$td(class = "tala", pct(r$rate_numeric, 2)),
+          tags$td(class = "tala", pct(r$cpi_yoy, 2)),
+          tags$td(class = "tala", tags$span(
+            class = "reitur",
+            # Jákvæðir raunvextir bláir, neikvæðir appelsínugulir
+            style = if (!is.na(r$real_policy_rate)) sprintf(
+              "background:%s%s", if (r$real_policy_rate >= 0) lit_vextir else lit_verdb,
+              sprintf("%02x", round(20 + 70 * min(abs(r$real_policy_rate) / 0.03, 1)))
+            ),
+            pct(r$real_policy_rate, 2)
+          )),
+          tags$td(class = "tala", pct(r$yield_10y, 2))
+        )
+      }))
+    )),
+    undir = "Raðað eftir raunstýrivöxtum, þ.e. stýrivöxtum að frádreginni 12 mánaða verðbólgu",
+    athugasemd = paste(c(
+      timi_gilda("Verðbólga", "cpi_date"),
+      timi_gilda("Ávöxtunarkrafa", "yield_date"),
+      gamlir_vextir
+    ), collapse = " "),
+    heimild = "Seðlabankar landanna, BIS, OECD og Hagstofa Íslands"
+  )
+)
+```
+
+# Húsnæðismarkaðurinn {#husnaedi data-hopur="Markaðir"}
+
+```{r}
+#| label: husnaedi-inngangur
+vextir <- data_ls$pbi_inflation_husnaaedisvextir |> ungroup() |> arrange(date)
+v_nu <- slice_tail(vextir, n = 1)
+inngangur(sprintf(
+  "Í %s voru vextir óverðtryggðra fasteignalána %s, verðtryggðra %s og meginvextir Seðlabankans %s.",
+  man_ar(v_nu$date), pct(v_nu[["Óverðtryggðir"]], 2), pct(v_nu[["Verðtryggðir"]], 2), pct(v_nu[["Meginvextir"]], 2)
+))
+```
+
+```{r}
+#| label: husnaedi-vnv
+hus <- data_ls$pbi_inflation_husnaedisverd |> ungroup() |> filter(!is.na(infl))
+hus_langir <- hus |>
+  summarise(lengd = as.numeric(max(date) - min(date)), .by = lidur) |>
+  filter(lengd > 700) |>
+  pull(lidur)
+div(
+  class = "rod tvo",
+  kort("Húsaleiga í vísitölu neysluverðs",
+       linurit(filter(hus, lidur %in% hus_langir), date, infl, lidur,
+               rodun = intersect(c("Reiknuð húsaleiga", "Greidd húsaleiga", hus_langir), hus_langir)),
+       undir = "12 mánaða breyting", heimild = heimild_hagstofa),
+  kort("Húsnæði, hiti og rafmagn",
+       hitatafla(hus, lidur, date, infl, manudir_fj = 6, fyrirsogn = "Liður"),
+       undir = "12 mánaða breyting síðustu mánuði", heimild = heimild_hagstofa)
+)
+```
+
+```{r}
+#| label: vextir-fasteignalana
+div(class = "rod", kort(
+  "Vextir fasteignalána og stýrivextir",
+  linurit(pivot_longer(vextir, cols = -date), date, value, name,
+          rodun = c("Óverðtryggðir", "Verðtryggðir", "Meginvextir"), stafir = 2, haed = 320),
+  heimild = heimild_si
+))
+```
+
+::: {.rod .tvo}
+
+```{r}
+#| label: ny-utlan
+utlan <- data_ls$pbi_inflation_utlan_ny |> ungroup() |> arrange(date)
+utlan_lit <- c("Verðtryggð lán" = litir[1], "Óverðtryggð lán" = litir[2])
+p_utlan <- plot_ly(height = 330)
+for (n in names(utlan_lit)) {
+  p_utlan <- add_bars(p_utlan, data = filter(utlan, name == n), x = ~date, y = ~value, name = n,
+                      marker = list(color = utlan_lit[[n]]),
+                      hovertemplate = paste0("%{y:,.0f}<extra>", n, "</extra>"))
+}
+p_utlan <- vr_layout(p_utlan, snid = "tala", barmode = "relative", bargap = 0.25)
+attr(p_utlan, "skyring") <- skyringartafla(names(utlan_lit), utlan_lit, form = "reitur")
+kort("Ný útlán lífeyrissjóða og innlánsstofnana", p_utlan,
+     undir = "Milljónir króna á mánuði, að frádregnum uppgreiðslum", heimild = heimild_si)
+```
+
+```{r}
+#| label: stada-utlana
+stabbi <- data_ls$pbi_inflation_utlanastabbi |> ungroup() |> arrange(date)
+stabbi_lit <- c("Verðtryggð" = litir[1], "Óverðtryggð" = litir[2])
+stabbi_nu <- filter(stabbi, date == max(date))
+p_stabbi <- plot_ly(height = 330)
+for (n in names(stabbi_lit)) {
+  p_stabbi <- add_trace(
+    p_stabbi, data = filter(stabbi, name == n), x = ~date, y = ~share, name = n,
+    type = "scatter", mode = "lines", stackgroup = "a", fillcolor = paste0(stabbi_lit[[n]], "cc"),
+    line = list(color = "#ffffff", width = 1.5), hovertemplate = paste0("%{y:.1%}<extra>", n, "</extra>")
+  )
+}
+p_stabbi <- vr_layout(
+  p_stabbi, yaxis = list(range = c(0, 1)),
+  shapes = list(list(type = "line", xref = "paper", x0 = 0, x1 = 1, y0 = 0.5, y1 = 0.5,
+                     line = list(color = lit_texti, width = 1.5, dash = "dash")))
+)
+attr(p_stabbi, "skyring") <- skyringartafla(
+  names(stabbi_lit), stabbi_lit, pct(stabbi_nu$share[match(names(stabbi_lit), stabbi_nu$name)]), form = "reitur"
+)
+kort("Staða útlána", p_stabbi,
+     undir = "Hlutfall af heildarútlánum. Strikalínan sýnir 50%.", heimild = heimild_si)
+```
+
+:::
+
+# Væntingar og gjaldeyrismarkaður {#vaentingar data-hopur="Markaðir" data-nav="Væntingar og gengi"}
+
+```{r}
+#| label: vaentingar-inngangur
+vaent <- data_ls$pbi_inflation_vaentingar |> ungroup() |> filter(!is.na(value))
+vaent_nu <- vaent |> slice_max(date, n = 1, by = key)
+vg <- function(k) pct(vaent_nu$value[match(k, vaent_nu$key)])
+inngangur(sprintf(
+  "Í nýjustu könnunum vænta heimili %s verðbólgu, fyrirtæki %s og markaðsaðilar %s.",
+  vg("Heimili"), vg("Fyrirtæki"), vg("Markaðsaðilar")
+))
+```
+
+::: {.rod .tvo}
+
+```{r}
+#| label: verdbolguvaentingar
+kort("Verðbólguvæntingar",
+     linurit(vaent, date, value, key, rodun = c("Heimili", "Fyrirtæki", "Markaðsaðilar"),
+             manadarlega = FALSE, punktar = TRUE),
+     undir = paste0("Kannanir Seðlabankans, ársfjórðungslega til ", man_ar(max(vaent$date))), heimild = heimild_si)
+```
+
+```{r}
+#| label: verdbolgualag
+alag <- data_ls$pbi_inflation_vaentingar_skuldabrefamarkadur |>
+  ungroup() |>
+  mutate(key = str_remove(key, "Verðbólguálag til "))
+alag_rod <- unique(alag$key)[order(parse_number(unique(alag$key)))]
+# Lengri tími = dekkri litur, því röðin hér er stigvaxandi en ekki flokkuð
+alag_lit <- setNames(colorRampPalette(c("#8db4e2", "#00305c"))(length(alag_rod)), alag_rod)
+kort("Verðbólguálag á skuldabréfamarkaði",
+     linurit(alag, date, value, key, rodun = alag_rod, litaval = alag_lit, manadarlega = FALSE, punktar = TRUE),
+     undir = paste0("Eftir líftíma, ársfjórðungslega til ", man_ar(max(alag$date))), heimild = heimild_si)
+```
+
+```{r}
+#| label: gengi
+kort("Gengi gjaldmiðla",
+     linurit(data_ls$pbi_inflation_gengi, date, value, name, rodun = c("EUR", "USD", "Gengisvísitala"),
+             snid = "tala", haed = 400),
+     undir = "Krónur fyrir hverja evru og hvern dal, og gengisvísitala. Hærra gildi þýðir veikari krónu.",
+     heimild = heimild_si)
+```
+
+```{r}
+#| label: inngrip
+inngrip <- data_ls$pbi_inflation_inngrip |> ungroup() |> arrange(date)
+p_inngrip <- plot_ly(inngrip, height = 400) |>
+  add_trace(x = ~date, y = ~EURISK, name = "Gengi evru", type = "scatter", mode = "lines",
+            line = list(color = litir[1], width = 2.25), hovertemplate = "%{y:.1f} kr.<extra>Gengi evru</extra>") |>
+  add_bars(x = ~date, y = ~kaup_hlutfall_velta, name = "Kaup Seðlabankans", yaxis = "y2",
+           marker = list(color = litir[2]), hovertemplate = "%{y:.1%}<extra>Kaup Seðlabankans</extra>") |>
+  vr_layout(
+    snid = "tala", bargap = 0.25,
+    xaxis = list(anchor = "y2"),
+    yaxis = list(domain = c(0.56, 0.95)),
+    yaxis2 = list(domain = c(0, 0.40), tickformat = ".0%", gridcolor = lit_grind, title = list(text = ""),
+                  zerolinecolor = "#9aa6b2", automargin = TRUE, fixedrange = TRUE, rangemode = "tozero"),
     annotations = list(
-      list(
-        text = "Gengi Evru",
-        x = 0.5, y = 1, xref = "paper", yref = "paper",
-        xanchor = "center", yanchor = "bottom",
-        showarrow = FALSE, font = list(size = 14)
-      ),
-      list(
-        text = "Kaup seðlabankans á gjaldeyrismarkaði, hlutfall af heildarveltu",
-        x = 0.5, y = 0.47, xref = "paper", yref = "paper",
-        xanchor = "center", yanchor = "bottom",
-        showarrow = FALSE, font = list(size = 14)
-      ),
-      # GLOBAL title
-      list(
-        text = "Inngrip og gengisþróun",
-        x = 0.1, y = 1.12, xref = "paper", yref = "paper",
-        xanchor = "center", yanchor = "bottom",
-        showarrow = FALSE, font = list(size = 18, family = "Arial")
-      )
-    ),
-    legend = list(
-      title = list(text = ""),
-      orientation = "h",
-      y = -0.2,
-      x = 0.5,
-      xanchor = "center"
-    ),
-    margin = list(t = 100) # make room for the global title
+      athugun(0, 1, "<b>Gengi evru</b>, kr.", xref = "paper", yref = "paper", yanchor = "middle"),
+      athugun(0, 0.45, "<b>Kaup Seðlabankans</b>, hlutfall af heildarveltu", xref = "paper", yref = "paper", yanchor = "middle")
+    )
   )
+kort("Inngrip og gengisþróun", p_inngrip,
+     undir = "Gengi evru og gjaldeyriskaup Seðlabankans", heimild = heimild_si)
 ```
 
-# Verðbólguspá
+:::
 
-## Row
+# Verðbólguspá {#spa data-hopur="Horfur"}
 
-```{r, verðbólguspá_valuebox_prep}
-# fc_6m og fc_12m eru birt með `{r}` í textanum að neðan, þar sem villur eru
-# EKKI gripnar af error: true - því má þessi kóðabútur aldrei mistakast.
-fc_value <- function(col) {
-  v <- tryCatch(fc_ls$verdbolguspa_valuebox[[col]], error = function(e) NULL)
-  if (length(v) == 0 || is.na(v[1])) "-" else v[1]
-}
-fc_1m  <- fc_value("spa_1m")
-
-# ágúst 2026
-fc_6m  <- fc_value("fc_6m")
+```{r}
+#| label: spa-lykiltolur
+fc_value <- function(col) parse_number(fc_ls$verdbolguspa_valuebox[[col]][1]) / 100
 fc_12m <- fc_value("fc_12m")
+fc_6m  <- fc_value("fc_6m")
 
+# Þegar viðmiðunarmánuðurinn er liðinn er talan mæling en ekki lengur spá
+er_lidinn <- kjara_manudur <= nyjasta
+merki <- if (er_lidinn) "Mæling" else "Spá"
+fravik <- function(gildi, mork) {
+  sprintf("%s prósentustigum %s forsenduákvæði kjarasamninga (%s)", pst(abs(gildi - mork), 2),
+          if (gildi > mork) "yfir" else "undir", pct(mork, 1))
+}
+vr_spa <- fc_ls$verdbolguspa |> filter(name == "VR") |> arrange(date)
 
+tagList(
+  inngangur(sprintf(
+    "Spá VR gerir ráð fyrir %s verðbólgu í %s og %s í %s.",
+    pct(first(vr_spa$value)), man_ar(first(vr_spa$date)), pct(last(vr_spa$value)), man_ar(last(vr_spa$date))
+  )),
+  lykiltolur(
+    lykiltala(paste("Verðbólga í", man_ar(kjara_manudur)), pct(fc_12m, 2), fravik(fc_12m, kjara_12m),
+              stefna = fc_12m - kjara_12m, merki = merki),
+    lykiltala(paste("Verðbólguhraði frá", manudur_nafn(kjara_manudur %m-% months(6)), "til", man_ar(kjara_manudur)),
+              pct(fc_6m, 2), fravik(fc_6m, kjara_6m), stefna = fc_6m - kjara_6m, merki = merki)
+  )
+)
 ```
 
-::: {.valuebox icon="graph-up" color="primary"}
-[Verðbólguspá fyrir ágúst 2026: `{r} fc_12m`]{style="display: block; font-size: 1.5rem; line-height: 1.5;"}
-[Forsenduákvæði kjarasamninga: 4.7%]{style="display: block; font-size: 1.5rem; line-height: 1.5;"}
+```{r}
+#| label: verdbolguspa
+spa <- fc_ls$verdbolguspa |> ungroup() |> arrange(date)
+spa_lit <- c("Söguleg" = lit_texti, "VR" = litir[1], "Landsbankinn" = litir[3], "Íslandsbanki" = litir[4])
+sedla <- spa |> filter(!is.na(`Seðlabankinn`)) |> distinct(date, gildi = `Seðlabankinn`)
+
+p_spa <- linurit(spa, date, value, name, rodun = names(spa_lit), litaval = spa_lit, haed = 460, stafir = 2,
+                 strik = c("VR" = "dash"), yaxis = list(rangemode = "tozero"))
+# Tengir síðustu mælingu við fyrsta spágildi VR
+sidasta_maeling <- spa |> filter(name == "Söguleg") |> slice_max(date, n = 1)
+p_spa <- p_spa |>
+  add_trace(x = c(sidasta_maeling$date, first(vr_spa$date)), y = c(sidasta_maeling$value, first(vr_spa$value)),
+            type = "scatter", mode = "lines", hoverinfo = "skip", name = "VR",
+            line = list(color = litir[1], width = 2.25, dash = "dash"), inherit = FALSE)
+if (nrow(sedla) > 0) {
+  p_spa <- p_spa |>
+    add_trace(data = sedla, x = ~date, y = ~gildi, type = "scatter", mode = "markers", name = "Seðlabankinn",
+              marker = list(color = litir[2], size = 10, line = list(color = "#fff", width = 1.5)),
+              hovertemplate = "%{y:.2%}<extra>Seðlabankinn</extra>", inherit = FALSE)
+}
+attr(p_spa, "skyring") <- bind_rows(
+  skyringartafla(names(spa_lit), spa_lit, form = if_else(names(spa_lit) == "VR", "strik", "lina")),
+  if (nrow(sedla) > 0) skyringartafla("Seðlabankinn", litir[2], form = "punktur")
+)
+kort("Verðbólga og spár", p_spa, undir = "12 mánaða breyting vísitölu neysluverðs",
+     heimild = "Hagstofa Íslands, VR, Landsbankinn, Íslandsbanki og Seðlabanki Íslands")
+```
+
+# Olíuverð og verðbólga {#greiningar data-hopur="Horfur" data-nav="Greining: olíuverð"}
+
+```{r}
+#| label: greining-inngangur
+inngangur("Greining frá apríl 2026 á áhrifum hækkandi olíuverðs og lækkunar virðisaukaskatts á eldsneyti. Texti, olíuverð og sviðsmyndir miðast við þann tíma en grunnspáin uppfærist með nýjum gögnum.")
+```
+
+::: {.rod .tvo}
+
+```{r}
+#| label: greining-texti
+kort(
+  "Um greininguna",
+  div(
+    class = "frasogn",
+    tags$p("Olíuverð hefur hækkað skarpt frá 26. febrúar. Tunnan af Brent-olíu var um 71 dollari en er nú, 15. apríl 2026, í um 98 dollurum sem er hækkun upp á tæp 40%. Enn er óljóst um framhaldið. Verður hækkunin tímabundin eða mun hún vara í lengri tíma?"),
+    tags$p("Í greiningunni er stuðst við tölfræðilíkan sérhannað til að svara því hvernig verðbólga á Íslandi gæti þróast miðað við ólíkar forsendur um olíuverð á heimsmarkaði. Líkanið tekur tillit til annarra þátta á borð við gengi krónunnar, atvinnuleysi og verðbólgu erlendis."),
+    tags$p("Greiningin sýnir mismunandi sviðsmyndir eftir því hve lengi hækkunin varir auk þess hve mikil hækkunin er. Gert er ráð fyrir að öll hækkunin komi fram í mars.")
+  )
+)
+```
+
+```{r}
+#| label: greining-oliuverd-mynd
+olia <- read_csv("data/greiningar/oliuverd.csv", show_col_types = FALSE) |>
+  filter(date >= "2026-02-26") |>
+  mutate(breyting = price / price[1] - 1, rod = "Brent-olía")
+p_olia <- linurit(olia, date, breyting, rod, manadarlega = FALSE, punktar = TRUE, haed = 300,
+                  xaxis = list(hoverformat = "%d. %B %Y", tickformat = "%d. %b"))
+attr(p_olia, "skyring") <- NULL
+kort("Heimsmarkaðsverð á olíu", p_olia,
+     undir = "Breyting á verði Brent-olíu frá 26. febrúar 2026", heimild = "Yahoo Finance (BZ=F)")
+```
+
 :::
 
-::: {.valuebox icon="graph-up" color="primary"}
-[Verðbólguhraðinn febrúar til ágúst: `{r} fc_6m`]{style="display: block; font-size: 1.5rem; line-height: 1.5;"}
-[Forsenduákvæði kjarasamninga: 4.4%]{style="display: block; font-size: 1.5rem; line-height: 1.5;"}
-:::
-
-## Row
-
-```{r verðbólguspá}
-fc_litir <- c(
-    vr_litir[2:3],
-    # Landsbankinn
-    "#00436c",
-    # Íslandsbanki
-    "#dc1d37" 
+```{r}
+#| label: greining-svidsmyndir-gogn
+grunnur <- fc_ls$verdbolguspa |>
+  ungroup() |>
+  select(-c(fc_vnv, `Seðlabankinn`)) |>
+  filter(name %in% c("Söguleg", "VR"))
+grunnspa <- grunnur |> filter(name == "VR") |> arrange(date)
+# Grunnspáin er teiknuð frá síðustu mælingu svo línurnar tengist
+grunnspa_lina <- bind_rows(
+  grunnur |> filter(name == "Söguleg") |> slice_max(date, n = 1),
+  grunnspa
 )
 
-name_levels <- fc_ls$verdbolguspa |>
-  distinct(name) |>
-  pull(name) |>
-  unique()
+svid <- read_csv("data/greiningar/oliuverd_scenarios_varx.csv", show_col_types = FALSE) |>
+  transmute(month, cum_cpi = cum_cpi / 100, shock_pct = shock_label, duration)
 
-# build a named color vector for everything:
-# fc_litir can be named or unnamed; we force names to match `name_levels`
-cols_all <- c(setNames(fc_litir, name_levels),
-              "Seðlabankinn" = "#004864")
-
-breaks_all <- c(name_levels, "Seðlabankinn")
-
-
-p18 <- fc_ls$verdbolguspa |>
-  mutate(
-    value_label = scales::percent(value, accuracy = 0.01),
-    sedlabanki_label = ifelse(is.na(`Seðlabankinn`), NA,
-                              scales::percent(`Seðlabankinn`, accuracy = 0.01))
-  ) |>
-  ggplot(aes(date, value)) +
-  geom_line(aes(color = name,
-                group = name,                      # <-- keep paths intact
-                text  = paste0(name, "<br>", date, "<br>", value_label))) +
-  geom_point(
-    aes(y = `Seðlabankinn`, color = "Seðlabankinn",
-        text = paste0("Seðlabankinn<br>", date, "<br>", sedlabanki_label)),
-    na.rm = TRUE
-  ) +
-  labs(x = NULL, y = NULL, title = "Verðbólguspá", color = "Uppruni") +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 0.11)) +
-  theme_minimal() +
-  theme(text = element_text(size = text_size)) +
-  scale_color_manual(values = cols_all, breaks = breaks_all, drop = FALSE)
-
-
-vr_layout(p18)
-```
-
-# Greiningar
-
-## Row {.tabset}
-
-### Hækkun olíuverðs og verðbólga
-
-#### Column {width="25%"}
-
-::: {.card}
-Olíuverð hefur hækkað skarpt frá 26. febrúar. Tunnan af brent olíu var um 71 dollari en er nú, 15. apríl 2026, í um 98 dollurum sem er hækkun uppá tæp 40%. Enn er óljóst um framhaldið. Verður hækkunin tímabundin eða mun hún vara í lengri tíma.
-
-Í greiningunni er stuðst við tölfræðilíkan sérhannað til að svara því hvernig verðbólga á Íslandi gæti þróast m.v. ólíkar forsendur olíuverðs á heimsmarkaði. Líkanði tekur tillit til annarra þátta á borð við gengi krónunnar, atvinnuleysi og verðbólgu erlendis.
-
-Greiningin sýnir mismunandi sviðsmyndir eftir því hve lengi hækkunin varir auk þess hve mikil hækkunin er. Gert er ráð fyrir að öll hækkunin komi fram í mars.
-
-:::
-
-
-```{r, greining_oil_price_chart}
-oliuverd_tbl <- read_csv("data/greiningar/oliuverd.csv")
-
-p_oil <- oliuverd_tbl |> 
-  filter(date >= "2026-02-26") |> 
-  mutate(
-    price = price / price[1] - 1
-    ) |> 
-  ggplot(aes(date, price)) +
-  geom_line() + 
-  geom_point() + 
-  theme_minimal() +
-  scale_y_continuous(label = percent) + 
-  labs(x = NULL, y = NULL, title = "Heimsmarkasðverð á olíu frá 26. febrúar 2026")
-
-vr_layout(p_oil)
-```
-
-
-
-#### Column {width="75%"}
-
-```{r, greining_oliuverd}
-
-blue_palette <- c("#c6dbef", "#9ecae1", "#6baed6", "#3182bd", "#08519c")
-
-verdbolguspar_tbl <- fc_ls |>
-  pluck("verdbolguspa") |> 
-  select(-c(fc_vnv, Seðlabankinn)) |> 
-  filter(name %in% c("Söguleg", "VR"))
-
-
-# sviðsmyndir — IRF was estimated with data through Feb, month 0 = March
-svidsmyndir_tbl <- read_csv("data/greiningar/oliuverd_scenarios_varx.csv") |>
-  select(month, cum_cpi, shock_label, duration) |>
-  rename("shock_pct" = "shock_label") |>
-  mutate(cum_cpi = cum_cpi / 100)
-
-# How many months of the IRF are already in the THIEF baseline?
-# IRF month 0 = March 2026 (when the oil shock hit).
-# n_absorbed adjusts dynamically based on how far THIEF data extends.
-irf_start <- as.Date("2026-03-01")
-thief_start <- verdbolguspar_tbl |> filter(name == "VR") |> pull(date) |> min()
-n_absorbed <- interval(irf_start, thief_start) %/% months(1)
-
-# Subtract the already-absorbed cumulative effect and drop absorbed months
-# Also subtract kolefnisgjald effect (0.3 pp) from forecast months
-absorbed_effect <- svidsmyndir_tbl |>
+# Hversu margir mánuðir af höggsvöruninni (mánuður 0 = mars 2026) eru þegar
+# komnir fram í grunnspánni? Uppsöfnuð áhrif þeirra eru dregin frá.
+n_absorbed <- interval(as.Date("2026-03-01"), min(grunnspa$date)) %/% months(1)
+absorbed <- svid |>
   filter(month == n_absorbed - 1) |>
   select(shock_pct, duration, absorbed_cpi = cum_cpi)
-
-svidsmyndir_tbl <- svidsmyndir_tbl |>
+svid <- svid |>
   filter(month >= n_absorbed) |>
-  left_join(absorbed_effect, by = c("shock_pct", "duration")) |>
-  mutate(
-    addon = cum_cpi - absorbed_cpi,
-    month = month - n_absorbed
-  ) |>
-  select(-absorbed_cpi)
+  left_join(absorbed, by = c("shock_pct", "duration")) |>
+  mutate(addon = cum_cpi - coalesce(absorbed_cpi, 0), month = month - n_absorbed)
 
-# 2.0.0 GREINING ----
-
-soguleg_tbl <- verdbolguspar_tbl |>
-  filter(name == "Söguleg") |>
-  cross_join(distinct(svidsmyndir_tbl, duration)) |>
-  mutate(shock_pct = "Söguleg", svidsmyndir = value)
-
-baseline_tbl <- verdbolguspar_tbl |>
-  filter(name == "VR") |>
-  cross_join(distinct(svidsmyndir_tbl, duration)) |>
-  mutate(shock_pct = "Grunnspá", svidsmyndir = value)
-
-skammtima_tbl <- verdbolguspar_tbl |>
-  filter(name == "VR") |>
+svidsmyndir <- grunnspa |>
   mutate(month = row_number() - 1L) |>
-  left_join(svidsmyndir_tbl, by = "month") |>
-  mutate(svidsmyndir = value + addon)
+  inner_join(svid, by = "month") |>
+  mutate(svidsmynd = value + addon)
 
-spar_udpate_tbl <- bind_rows(soguleg_tbl, baseline_tbl, skammtima_tbl)
-
-
-p_greining_oliuverd <- spar_udpate_tbl |>
-  mutate(
-    duration = 
-      case_when(
-        duration == "1 month" ~ "Tímabundin hækkun í 1 mánuð",
-        duration == "2 months" ~ "Tímabundin hækkun í 2 mánuði",
-        duration == "3 months" ~ "Tímabundin hækkun í 3 mánuði",
-        TRUE ~ "Hækkun varir næstu 6 mánuði"
-      ),
-      duration =
-        factor(
-          duration,
-          levels =
-            c("Tímabundin hækkun í 1 mánuð", "Tímabundin hækkun í 2 mánuði",
-            "Tímabundin hækkun í 3 mánuði", "Hækkun varir næstu 6 mánuði")
-            )
-  ) |> 
-  #filter(date >= "2024-01-01") |>
-  ggplot(aes(date, svidsmyndir, col = shock_pct, linetype = shock_pct)) +
-  geom_line() +
-  scale_linetype_manual(values = c("Grunnspá" = "dashed", "Söguleg" = "solid", "+10%" = "solid", "+30%" = "solid", "+50%" = "solid", "+70%" = "solid")) +
-  scale_color_manual(values = c("Söguleg" = "black", "Grunnspá" = "black", setNames(blue_palette[2:5], c("+10%", "+30%", "+50%", "+70%")))) +
-  facet_wrap(~duration) +
-  #theme_minimal() +
-  theme(
-    legend.title = element_blank(),
-    text = element_text(size = text_size)
-  ) +
-  labs(x = NULL, y = NULL) +
-  scale_y_continuous(labels = percent)
-
-
-vr_layout(p_greining_oliuverd, tooltip_percent = TRUE)
+# Upphaf tímaássins: tvö síðustu ár, svo munur sviðsmynda sjáist
+as_fra <- nyjasta %m-% months(24)
+as_til <- max(grunnspa$date) %m+% months(1)
 ```
 
+```{r}
+#| label: greining-svidsmyndir
+hogg <- c("+10%", "+30%", "+50%", "+70%")
+hogg_lit <- setNames(c("#f0be95", "#df8f60", "#c25a3c", "#872c20"), hogg)
+lengdir <- c("1 month" = "Hækkun í 1 mánuð", "2 months" = "Hækkun í 2 mánuði",
+             "3 months" = "Hækkun í 3 mánuði", "6 months" = "Hækkun í 6 mánuði")
+rodun <- c("Söguleg", "Grunnspá", hogg)
+allir_lit <- c("Söguleg" = lit_texti, "Grunnspá" = litir[1], hogg_lit)
 
-### Hækkun olíuverðs, verðbólga og lækkun VSK
-
-
-```{r, greining_vsk-og-olia}
-
-verdbolguspar_tbl <- fc_ls |>
-  pluck("verdbolguspa") |>
-  select(-c(fc_vnv, Seðlabankinn)) |>
-  filter(name %in% c("Söguleg", "VR"))
-
-
-# sviðsmyndir — IRF was estimated with data through Feb, month 0 = March
-svidsmyndir_tbl <- read_csv("data/greiningar/oliuverd_scenarios_varx.csv") |>
-  select(month, cum_cpi, shock_label, duration) |>
-  rename("shock_pct" = "shock_label") |>
-  mutate(cum_cpi = cum_cpi / 100) |>
-
-  filter(shock_pct == "+30%")
-
-# How many months of the IRF are already in the THIEF baseline?
-# IRF month 0 = March 2026 (when the oil shock hit).
-# n_absorbed adjusts dynamically based on how far THIEF data extends.
-irf_start <- as.Date("2026-03-01")
-thief_start <- verdbolguspar_tbl |> filter(name == "VR") |> pull(date) |> min()
-n_absorbed <- interval(irf_start, thief_start) %/% months(1)
-
-# Subtract the already-absorbed cumulative effect and drop absorbed months
-# Also subtract VSK effect from forecast months
-absorbed_effect <- svidsmyndir_tbl |>
-  filter(month == n_absorbed - 1) |>
-  select(shock_pct, duration, absorbed_cpi = cum_cpi)
-
-svidsmyndir_tbl <- svidsmyndir_tbl |>
-  filter(month >= n_absorbed) |>
-  left_join(absorbed_effect, by = c("shock_pct", "duration")) |>
-  mutate(
-    addon = cum_cpi - absorbed_cpi,
-    month = month - n_absorbed
-  ) |>
-  select(-absorbed_cpi)
-
-
-# 2.0.0 GREINING ----
-
-# 2.1.0 Olíuverð ----
-soguleg_tbl <- verdbolguspar_tbl |>
-  filter(name == "Söguleg") |>
-  cross_join(distinct(svidsmyndir_tbl, duration)) |>
-  mutate(shock_pct = "Söguleg", svidsmyndir = value)
-
-baseline_tbl <- verdbolguspar_tbl |>
-  filter(name == "VR") |>
-  cross_join(distinct(svidsmyndir_tbl, duration)) |>
-  mutate(shock_pct = "Grunnspá", svidsmyndir = value)
-
-skammtima_tbl <- verdbolguspar_tbl |>
-  filter(name == "VR") |>
-  mutate(month = row_number() - 1L) |>
-  left_join(svidsmyndir_tbl, by = "month") |>
-  mutate(
-    svidsmyndir = value + addon,
-    shock_pct = "+30%"
+myndir <- lapply(names(lengdir), function(l) {
+  d <- bind_rows(
+    transmute(filter(grunnur, name == "Söguleg"), date, rod = "Söguleg", v = value),
+    transmute(grunnspa_lina, date, rod = "Grunnspá", v = value),
+    transmute(filter(svidsmyndir, duration == l), date, rod = shock_pct, v = svidsmynd)
   )
+  p <- linurit(d, date, v, rod, rodun = rodun, litaval = allir_lit, strik = c("Grunnspá" = "dash"),
+               haed = 250, stafir = 2, xaxis = list(range = c(as_fra, as_til)),
+               yaxis = list(range = c(0.03, max(0.07, d$v[d$date >= as_fra], na.rm = TRUE) + 0.003)))
+  div(`data-heiti` = lengdir[[l]], tags$h4(lengdir[[l]]), p)
+})
+efni <- div(class = "tvaer", myndir)
+attr(efni, "skyring") <- skyringartafla(rodun, allir_lit, form = if_else(rodun == "Grunnspá", "strik", "lina"))
 
+div(class = "rod", kort(
+  "Verðbólga eftir stærð og lengd olíuverðshækkunar", efni,
+  undir = "12 mánaða verðbólga miðað við 10%, 30%, 50% og 70% hækkun olíuverðs",
+  athugasemd = "Áhrif sem eru þegar komin fram í mældri verðbólgu eru dregin frá, svo sviðsmyndirnar sýna aðeins þau áhrif sem eftir eru.",
+  heimild = "Hagstofa Íslands og útreikningar VR"
+))
+```
 
-# 2.2.0 VSK ----
-# kolefnisgjald_bensin <- 24.25
-# kolefnisgjald_diesel <- 28.3
-
-# bensin_verd <- 246
-# diesel_verd <- 279.6
-
+```{r}
+#| label: greining-vsk
 bensin_vog <- 249 / 10000
 diesel_vog <- 108 / 10000
-total_vog <- bensin_vog + diesel_vog
+bein_ahrif <- (bensin_vog + diesel_vog) * abs(1.11 / 1.24 - 1)
 
-# bensin_laekkun <- kolefnisgjald_bensin / bensin_verd
-# diesel_laekkun <- kolefnisgjald_diesel / diesel_verd
-
-# avg_laekkun <- mean(bensin_laekkun, diesel_laekkun)
-
-avg_laekkun <- abs(1.11 / 1.24 - 1)
-
-bein_ahrif <- total_vog * avg_laekkun
-
-# Olíuverðsáhrif + lækkun VSK
-skammtima_vsk_tbl <- skammtima_tbl |>
-  mutate(
-    svidsmyndir = svidsmyndir - bein_ahrif,
-    shock_pct = "+30% + VSK lækkun"
-  )
-
-spar_udpate_tbl <- bind_rows(
-  soguleg_tbl,
-  baseline_tbl,
-  skammtima_tbl,
-  skammtima_vsk_tbl
+vsk <- svidsmyndir |> filter(shock_pct == "+30%", duration == "2 months")
+vsk_rodun <- c("Söguleg", "Grunnspá", "+30%", "+30% og lækkun VSK")
+vsk_lit <- setNames(c(lit_texti, litir[1], litir[2], litir[3]), vsk_rodun)
+vsk_tbl <- bind_rows(
+  transmute(filter(grunnur, name == "Söguleg"), date, rod = "Söguleg", v = value),
+  transmute(grunnspa_lina, date, rod = "Grunnspá", v = value),
+  transmute(vsk, date, rod = "+30%", v = svidsmynd),
+  transmute(vsk, date, rod = "+30% og lækkun VSK", v = svidsmynd - bein_ahrif)
 )
-
-
-# 3.0.0 PLOT ----
-
-blue_palette <- c(
-  "#0072b1",
-  "#54b6e9",
-  "#00a073",
-  "#f0e142",
-  "#e59e23",
-  "#d65e18",
-  "#D64550",
-  "#6a3d9a", # deep purple
-  "#333333" # dark grey (almost black)
+p_vsk <- linurit(
+  vsk_tbl, date, v, rod, rodun = vsk_rodun, litaval = vsk_lit, haed = 400, stafir = 2,
+  strik = c("Grunnspá" = "dash", "+30% og lækkun VSK" = "dash"), yaxis = list(rangemode = "tozero")
+) |>
+  add_trace(x = kjara_manudur, y = kjara_12m, type = "scatter", mode = "markers", name = "Kjarasamningar", inherit = FALSE,
+            marker = list(color = litir[4], size = 11, symbol = "square", line = list(color = "#fff", width = 1.5)),
+            hovertemplate = "%{y:.1%}<extra>Kjarasamningar</extra>")
+attr(p_vsk, "skyring") <- bind_rows(
+  skyringartafla(vsk_rodun, vsk_lit, form = if_else(vsk_rodun %in% c("Grunnspá", "+30% og lækkun VSK"), "strik", "lina")),
+  skyringartafla("Kjarasamningar", litir[4], pct(kjara_12m), form = "reitur")
 )
-
-title_text <- c(
-  "Grunnspáin byggir á spálíkani VR. 30% hækkun brent olíu er metin með tölfræðilíkani.
-Fyrstu gráðu áhrifin eru að einhverju leyti komin fram í mars tölunum og sýnir því grafið hér annarrar gráðu áhrifin.
-Síðan er bætt við 0,3% lækkun vegna útspils ríkisstjórnarinnar."
+kort(
+  "Olíuverðshækkun og lækkun VSK á dæluverði", p_vsk,
+  undir = "Grunnspá VR með 30% hækkun olíuverðs sem varir í tvo mánuði, með og án lækkunar VSK",
+  athugasemd = sprintf(
+    "Grunnspáin byggir á spálíkani VR og 30%% hækkun Brent-olíu er metin með tölfræðilíkani. Fyrstu gráðu áhrifin eru að einhverju leyti þegar komin fram í mælingum og því sýnir myndin annarrar gráðu áhrif. Loks er dregin frá %s prósentustiga lækkun vegna lækkunar VSK úr 24%% í 11%%.",
+    pst(bein_ahrif)
+  ),
+  heimild = "Hagstofa Íslands og útreikningar VR"
 )
-
-p_greining_vsk <- spar_udpate_tbl |>
-  filter(
-    duration == "2 months",
-    shock_pct %in% c("Söguleg", "Grunnspá", "+30%", "+30% + VSK lækkun")
-  ) |>
-  ggplot(aes(date, svidsmyndir, col = shock_pct, linetype = shock_pct)) +
-  geom_line() +
-  annotate(
-    "point",
-    x = as.Date("2026-08-01"),
-    y = 0.047,
-    shape = 15,
-    size = 3,
-    color = "#dc1e35"
-  ) +
-  annotate(
-    "text",
-    x = as.Date("2026-08-01"),
-    y = 0.041,
-    label = "Kjarasamningar 4,7%",
-    vjust = -1,
-    size = 4,
-    color = "#dc1e35"
-  ) +
-  scale_linetype_manual(
-    values = c(
-      "Grunnspá" = "dashed",
-      "Söguleg" = "solid",
-      "+30%" = "solid",
-      "+30% + VSK lækkun" = "dashed"
-    )
-  ) +
-  scale_color_manual(
-    values = c(
-      "Söguleg" = "black",
-      "Grunnspá" = "black",
-      "+30%" = blue_palette[2],
-      "+30% + VSK lækkun" = blue_palette[3]
-    )
-  ) +
-  labs(
-    x = NULL,
-    y = NULL,
-    title = "Grunnspá VR með 30% hækkun olíuverðs sem varir í tvo mánuði auk lækkun VSK á dæluverði",
-    subtitle = str_wrap(title_text, width = 120)
-  ) +
-  theme_minimal() +
-  theme(
-    legend.title = element_blank(),
-    text = element_text(size = 16),
-    plot.subtitle = element_text(color = "grey30", size = 14),
-    legend.position = "bottom",
-    legend.direction = "vertical"
-  ) +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 0.11))
-
-vr_layout(p_greining_vsk, tooltip_percent = TRUE)
 ```

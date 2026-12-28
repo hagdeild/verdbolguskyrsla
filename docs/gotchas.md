@@ -95,24 +95,25 @@ it now uses official open APIs instead:
 
 | Column | Source |
 |--------|--------|
-| `rate_numeric` | cbrates.com (static HTML, 3rd table) + Danmarks Nationalbank XML feed |
-| `cpi_yoy` | BIS `WS_LONG_CPI` (national CPI, y/y). Euro area = `XM`. New Zealand is quarterly. |
+| `rate_numeric` | Each central bank directly (list `styrivextir` in section 2.0.0). BIS `WS_CBPOL` as backup, and for New Zealand, whose central bank blocks scripts. The BIS file is about a week behind. |
+| `cpi_yoy` | BIS `WS_LONG_CPI` bulk file (national CPI, y/y). Euro area = `XM`. New Zealand is quarterly. Iceland is overwritten with the latest Hagstofa figure in section 14.0.0 of `data_preparation.R`. |
 | `yield_10y` | OECD `DF_FINMARK` `IRLT` (monthly average). Euro area = Germany (Bund). Iceland is not in the OECD data, so it uses Seðlabanki XML series 30103 (nominal 10y par yield), averaged over the same month. |
 
 What can still go wrong:
 
-- **cbrates.com layout.** Still a scrape: it assumes the data is the **3rd table** and a fixed
-  column order. If the layout changes, rates stop updating (see fallback below).
+- **A source shuts down.** cbrates.com, the earlier source of policy rates, closed on
+  4 December 2026. The old rates stayed on the page unnoticed, and four of them became wrong. Every
+  value now carries its date (`rate_date`, `cpi_date`, `yield_date`) and the page says which month
+  the figures are from, and warns if a policy rate has not been refreshed for three weeks.
 - **A source stops publishing a country.** For example, the OECD stopped European CPI in
   December 2025, which is why CPI comes from the BIS. Values older than 6 months are treated as
   missing rather than shown.
 - **Yields are monthly averages** of the last full month, not today's value.
 
-**Fallback:** every source is cached (`data/cache/`), and any value that is still missing is
-taken from the previous `data/altjodlegar.csv`. The run log ends with a `KEYRSLA:` summary saying
+**Fallback:** for each country the newest dated value wins, among all sources, their cached copies
+(`data/cache/`) and the previous `data/altjodlegar.csv`. The run log ends with a `KEYRSLA:` summary saying
 which countries/columns are old. The CSV never loses a row. If you need to override a value, the
-CSV is plain (`country, rate_numeric, cpi_yoy, real_policy_rate, yield_10y`) and can be edited
-by hand.
+CSV is plain and can be edited by hand; set the date column too, or the next run replaces it.
 
 ---
 
@@ -124,6 +125,13 @@ by hand.
   index, the corresponding section breaks or shifts. The full GUID→meaning table is in
   [pipeline.md §4](pipeline.md#4-rdata_preparationr--the-core-pipeline). (A recent commit,
   "Fix Hagstofa URL", was exactly this kind of breakage.)
+- **Saved queries can leave out the first months.** A saved query keeps its own month selection.
+  For the new-classification tables (`VIS01101`, `VIS01300`) several returned data only from
+  spring or summer 2025, so the 12-month change started in mid-2026 and the charts had a hole from
+  January 2026, where the old series ends. Those reads now use the PxWeb API, which returns every
+  month: `hagstofa_api()` in `R/villuvarnir.R` (sections 2.3.2, 7.2.0 and 15.0.0), and the same
+  request written out in 2.4.2 and 12.0.0. If a chart shows a hole, check first which months the
+  query returns. In `VIS01101` pick items by label, not code: the two do not match in the metadata.
 - **NA-string inconsistency.** Different Hagstofa reads pass different missing-value markers:
   most use `na = "."`, one uses `na = ".."`, several pass nothing. If Hagstofa changes its
   missing-value marker, the reads that don't specify it will silently mis-parse.
@@ -169,16 +177,17 @@ data. These are cosmetic-but-visible and need manual editing:
 
 - The oil-price narrative text states brent crude "var um 71 dollari en er nú, **15. apríl 2026**,
   í um 98 dollurum ... tæp 40%" — a fixed date, fixed prices, fixed percentage.
-- Value-box captions for collective-bargaining assumptions: `"Forsenduákvæði kjarasamninga: 4.7%"`
-  / `4.4%` and a `"Verðbólguspá fyrir ágúst 2026"` label.
-- A shaded "school meals" annotation region pinned to `2024-08-01`→`2025-09-01`, and reference
-  `geom_vline`s at fixed dates.
-- The VAT-and-oil analysis chunk uses bare constants (`bensin_vog <- 249/10000`,
-  `diesel_vog <- 108/10000`, `avg_laekkun <- abs(1.11/1.24 - 1)`) whose original derivation is
-  commented out just above — i.e. the live number is a hand-tuned replacement with no provenance
-  in code.
-- Several charts have **hardcoded y-axis caps** (`limits = c(0, 0.11)`, `ylim = c(NA, 0.4)`).
-  Inflation above those caps would be **clipped off the chart** without warning.
+- The wage-agreement benchmarks are constants at the top of the file: `kjara_manudur` (August 2026),
+  `kjara_12m` (4.7%) and `kjara_6m` (4.4%). `kjara_manudur` must match the anchor month in
+  `data_preparation.R`. Once that month has been measured, the forecast page labels the figure
+  "Mæling" instead of "Spá" automatically.
+- A shaded "school meals" region pinned to `2024-08-01`→`2025-09-01`, and a "new classification"
+  line at `2025-12-01`.
+- The VAT-and-oil analysis uses bare constants (`bensin_vog <- 249/10000`,
+  `diesel_vog <- 108/10000`, `abs(1.11/1.24 - 1)`) with no provenance in code.
+- **The oil scenarios run out.** They cover 13 months from March 2026, and months already passed are
+  removed. Only January to March 2027 remained in December 2026; from April 2027 the scenario lines
+  disappear and only the baseline is left. Remove or redo the page before then.
 
 > Practical rule: when the reporting month rolls over a half-year boundary, grep `index.qmd` and
 > the forecast section of `data_preparation.R` for the previous anchor date (e.g. `2026-08`) and
