@@ -59,7 +59,11 @@ be copied into it are now fetched by [R/sedlabanki_data.R](../R/sedlabanki_data.
 The two other manual workbooks are unchanged:
 
 - `data/Verdbolguvaentingar-a-mismunandi-maelikvarda.xlsx` — inflation expectations (households,
-  businesses, breakeven rates).
+  businesses, breakeven rates). The breakeven sheet gets a new quarter only at the *end* of that
+  quarter, so it is always one behind the surveys. The dashboard therefore shows monthly averages of
+  the CB's daily breakeven series by default (`si_verdbolgualag()`, fetched automatically) and this
+  sheet as the second view. **Do not splice the two:** they agree within about 0.1 points at 5 and 10
+  years, but differ by up to 2.6 points at 1 year (Q3 2022).
 - `data/Vaentingar_markadsadila.xlsx` — market participants' expectations.
 
 ### What can break in the automatic pulls

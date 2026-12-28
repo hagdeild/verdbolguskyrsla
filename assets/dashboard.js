@@ -304,10 +304,11 @@
       var naest = naestaRod(linur, mus.clientY);
       linur.sort(function (a, b) { return a.rod - b.rod; });
 
-      var d = dags.split("-"), daglegt = /%d/.test(gd._fullLayout.xaxis.hoverformat || "");
+      var d = dags.split("-"), snid = gd._fullLayout.xaxis.hoverformat || "", daglegt = /%d/.test(snid);
       abending.textContent = "";
       var haus = document.createElement("p");
-      haus.textContent = (daglegt ? +d[2] + ". " : "") + MANUDIR[+d[1] - 1] + " " + d[0];
+      haus.textContent = /%q/.test(snid) ? Math.ceil(+d[1] / 3) + ". ársfj. " + d[0]
+        : (daglegt ? +d[2] + ". " : "") + MANUDIR[+d[1] - 1] + " " + d[0];
       abending.appendChild(haus);
       linur.forEach(function (l) {
         var lina = document.createElement("div");
@@ -409,9 +410,11 @@
 
   function png(kort) {
     // Myndin er flutt út með titli, skýringum og heimild svo hún standi ein og sér
-    var gd = kort.querySelector(".js-plotly-plot");
+    // Í korti með valhnöppum er það myndin sem sést
+    var gd = alla(".js-plotly-plot", kort).find(function (m) { return m.offsetParent !== null; });
+    var syn = gd.closest("[data-heiti]");
     var heimild = kort.querySelector("figcaption"), undir = kort.querySelector(".undir");
-    var titill = kort.querySelector("h3").textContent;
+    var titill = kort.querySelector("h3").textContent + (syn ? " – " + syn.dataset.heiti.toLowerCase() : "");
     var u = JSON.parse(JSON.stringify(gd.layout));
     var b = 1100, h = 620;
     delete u.width; delete u.height; u.autosize = false;
@@ -447,7 +450,11 @@
     var myndir = alla(".plotly.html-widget", kort).length;
     if (!stadur || (!myndir && !kort.querySelector("table:not(.munur)"))) return;
     stadur.appendChild(takki_("CSV", "Sækja gögnin sem CSV", function () { csv(kort); }));
-    if (myndir === 1) stadur.appendChild(takki_("PNG", "Sækja myndina sem PNG", function () { png(kort); }));
+    var spjold = alla(".spjald", kort);
+    var einMyndIEinu = myndir === 1 || (spjold.length > 0 && spjold.every(function (s) {
+      return alla(".plotly.html-widget", s).length === 1;
+    }));
+    if (einMyndIEinu) stadur.appendChild(takki_("PNG", "Sækja myndina sem PNG", function () { png(kort); }));
   }
 
   // ── Ræsing ────────────────────────────────────────────────────────────────

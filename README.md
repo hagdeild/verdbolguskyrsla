@@ -135,6 +135,7 @@ published by Hagstofa once a month, typically late in the month).
 | `meginvextir` | CB XML time series 17923 |
 | `vextir` | Monthly CB notice *Tilkynning um dráttarvexti og vexti af peningakröfum* (almennir vextir, lög 38/2001). History up to the sheet's last filled row is kept from the sheet. |
 | `inngrip_si` | CB XML time series 284 (turnover), 287 (CB buys), 285 (CB sells) |
+| *(none, new)* daily breakeven inflation | CB XML time series 30177, 30178, 30181, 30186 (1, 2, 5, 10 years) |
 | `bank_stabbi`, `bank_ny_utlan` | CB Excel files on `sedlabanki.is/library` (URL looked up in gagnabanki.is's config) |
 | `lif_stabbi`, `lif_ny_utlan`, `lanasjodir_stabbi` | gagnabanki.is Excel export via headless Chrome (`chromote`) |
 

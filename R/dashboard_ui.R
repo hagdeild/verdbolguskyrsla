@@ -54,6 +54,7 @@ manudir_stutt <- c("jan.", "feb.", "mars", "apr.", "maí", "júní", "júlí",
 
 manudur_nafn <- function(d) manudir[lubridate::month(d)]
 man_ar       <- function(d) paste(manudur_nafn(d), lubridate::year(d))
+arsfj        <- function(d) paste0(lubridate::quarter(d), ". ársfj. ", lubridate::year(d))
 man_ar_stutt <- function(d) paste(manudir_stutt[lubridate::month(d)], lubridate::year(d))
 
 # Íslenskt talnasnið: 1.234,5 og réttnefnt mínusmerki

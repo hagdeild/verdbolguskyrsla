@@ -1929,6 +1929,20 @@ run_step("11.0.0 Verðbólguálag", {
     filter(date >= date_from)
 })
 
+run_step("11.0.1 Verðbólguálag - mánaðarlegt", {
+  # Taflan í 11.0.0 er ársfjórðungsleg og SÍ uppfærir hana ekki fyrr en
+  # fjórðungnum lýkur. Hér eru daglegar tölur SÍ (si_verdbolgualag() í
+  # R/sedlabanki_data.R) teknar saman í mánaðarmeðaltöl. Raðirnar mæla ekki
+  # nákvæmlega það sama og eru því sýndar hvor í sínu lagi, ekki sameinaðar.
+  # Yfirstandandi mánuður er meðaltal þess sem komið er; sidasti_dagur segir
+  # hvert tölurnar ná.
+  infl_exp_breakeven_man_tbl <- si_verdbolgualag() |>
+    rename(dagur = date) |>
+    group_by(date = floor_date(dagur, "month"), key) |>
+    summarise(value = mean(value), sidasti_dagur = max(dagur), .groups = "drop") |>
+    filter(date >= date_from)
+})
+
 
 # # 11.1.0 Skuldabréfamarkaðurinn ----
 # print("Skuldabréfamarkaðurinn")
@@ -2732,6 +2746,7 @@ final_outputs <- c(
   #pbi_inflation_skuldabref = "combined_bonds_over_time",
   pbi_inflation_vaentingar = "infl_exp_tbl",
   pbi_inflation_vaentingar_skuldabrefamarkadur = "infl_exp_breakeven_tbl",
+  pbi_inflation_verdbolgualag_manadarlega = "infl_exp_breakeven_man_tbl",
   pbi_inflation_gengi = "gengi_tbl",
   pbi_inflation_inngrip = "inngrip_si_tbl",
 

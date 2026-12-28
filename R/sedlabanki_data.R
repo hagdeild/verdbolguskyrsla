@@ -17,6 +17,7 @@
 #   lif_stabbi          si_utlan_lif()          gagnabanki.is (headless Chrome)
 #   lif_ny_utlan        si_ny_utlan_lif()       gagnabanki.is (headless Chrome)
 #   lanasjodir_stabbi   si_utlan_lanasjodir()   gagnabanki.is (headless Chrome)
+#   (ekkert)            si_verdbolgualag()      XML tímaraðir 30177 / 30178 / 30181 / 30186
 #
 # Blaðið "spar" (spár bankanna) er ENN handvirkt - spár bankanna eru aðeins
 # birtar í fréttagreinum/PDF og ekki í neinu véllesanlegu formi.
@@ -320,6 +321,28 @@ si_inngrip <- function() {
       reduce(full_join, by = "date") |>
       mutate(across(-date, \(x) replace_na(x, 0))) |>
       arrange(date)
+  })
+}
+
+
+# 3.1.0 VERÐBÓLGUÁLAG ----
+
+# Daglegt verðbólguálag SÍ, eingreiðsluvextir (XML hópur 20 "Fastir
+# lánstímavextir"), frá janúar 2020:
+#   30177 = 1 ár, 30178 = 2 ár, 30181 = 5 ár, 30186 = 10 ár
+# (30177-30188 eru öll heil ár frá 1 upp í 12).
+# Skilar DAGLEGUM gildum sem broti: date | key | value.
+#
+# VARÚÐ: þetta er EKKI sama mæling og ársfjórðungstafla SÍ í
+# data/Verdbolguvaentingar-a-mismunandi-maelikvarda.xlsx. Til 5 og 10 ára munar
+# yfirleitt um 0,1 prósentustigi, en til 1 og 2 ára getur munað miklu (1 ár á
+# 3. ársfj. 2022: 4,6% hér en 7,2% í töflunni). Ekki skeyta röðunum saman.
+si_verdbolgualag <- function() {
+  si_cached("verdbolgualag", \() {
+    c("1 árs" = 30177, "2 ára" = 30178, "5 ára" = 30181, "10 ára" = 30186) |>
+      imap(\(id, key) si_xml_series(id, from = "2020-01-01") |> mutate(key = key)) |>
+      list_rbind() |>
+      transmute(date, key, value = value / 100)
   })
 }
 

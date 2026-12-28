@@ -758,21 +758,46 @@ inngangur(sprintf(
 #| label: verdbolguvaentingar
 kort("Verðbólguvæntingar",
      linurit(vaent, date, value, key, rodun = c("Heimili", "Fyrirtæki", "Markaðsaðilar"),
-             manadarlega = FALSE, punktar = TRUE),
-     undir = paste0("Kannanir Seðlabankans, ársfjórðungslega til ", man_ar(max(vaent$date))), heimild = heimild_si)
+             manadarlega = FALSE, punktar = TRUE, xaxis = list(hoverformat = "%q. ársfj. %Y")),
+     undir = paste0("Kannanir Seðlabankans, ársfjórðungslega. Nýjast: ", arsfj(max(vaent$date))), heimild = heimild_si)
 ```
 
 ```{r}
 #| label: verdbolgualag
+# Tvær mælingar Seðlabankans sem ekki má skeyta saman (sjá si_verdbolgualag() í
+# R/sedlabanki_data.R): daglegar tölur sem mánaðarmeðaltöl, og ársfjórðungstafla
+# sem er ekki uppfærð fyrr en fjórðungnum lýkur.
+alag_man <- data_ls$pbi_inflation_verdbolgualag_manadarlega |> ungroup()
 alag <- data_ls$pbi_inflation_vaentingar_skuldabrefamarkadur |>
   ungroup() |>
   mutate(key = str_remove(key, "Verðbólguálag til "))
+alag_dagur <- max(alag_man$sidasti_dagur)
 alag_rod <- unique(alag$key)[order(parse_number(unique(alag$key)))]
 # Lengri tími = dekkri litur, því röðin hér er stigvaxandi en ekki flokkuð
 alag_lit <- setNames(colorRampPalette(c("#8db4e2", "#00305c"))(length(alag_rod)), alag_rod)
-kort("Verðbólguálag á skuldabréfamarkaði",
-     linurit(alag, date, value, key, rodun = alag_rod, litaval = alag_lit, manadarlega = FALSE, punktar = TRUE),
-     undir = paste0("Eftir líftíma, ársfjórðungslega til ", man_ar(max(alag$date))), heimild = heimild_si)
+# data-heiti aðgreinir dálka hvorrar mælingar í CSV-skránni
+alag_spjald <- function(heiti, mynd, texti) {
+  div(`data-heiti` = heiti, skyringar(attr(mynd, "skyring")), mynd, tags$p(class = "athugasemd", texti))
+}
+vixlkort(
+  "Verðbólguálag á skuldabréfamarkaði",
+  val = list("Tíðni" = c("Mánaðarlega", "Ársfjórðungslega")),
+  spjold = list(
+    list(lykill = "Mánaðarlega", efni = alag_spjald(
+      "Mánaðarlega",
+      linurit(alag_man, date, value, key, rodun = alag_rod, litaval = alag_lit, yaxis = list(dtick = 0.01)),
+      sprintf("Meðaltal daglegra gilda til og með %d. %s.", day(alag_dagur), man_ar(alag_dagur))
+    )),
+    list(lykill = "Ársfjórðungslega", efni = alag_spjald(
+      "Ársfjórðungslega",
+      linurit(alag, date, value, key, rodun = alag_rod, litaval = alag_lit, manadarlega = FALSE, punktar = TRUE,
+              xaxis = list(hoverformat = "%q. ársfj. %Y")),
+      sprintf("Tafla Seðlabankans, uppfærð í lok hvers fjórðungs. Nýjast: %s.", arsfj(max(alag$date)))
+    ))
+  ),
+  undir = "Eftir líftíma. Mælingarnar tvær eru reiknaðar hvor á sinn hátt og ber ekki saman til 1 og 2 ára.",
+  heimild = heimild_si
+)
 ```
 
 ```{r}
