@@ -1,3 +1,5 @@
 time,level,what,msg
-2026-12-28T09:02:53Z,KEYRSLA,data_preparation.R,lokið
-2026-12-28T09:02:15Z,AFRIT,utlan_lanasjodir,"niðurhal mistókst, nota afrit frá 2026-12-27: Fann enga hausröð með dagsetningum í file15543896c93.xlsx"
+2026-12-29T09:12:57Z,KEYRSLA,data_preparation.R,lokið
+2026-12-29T09:05:11Z,AFRIT,utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pension/MARKETS.PENSIONFUNDS.LOANS.SECTOR.TABLE'"
+2026-12-29T09:08:54Z,AFRIT,utlan_lanasjodir,"niðurhal mistókst, nota afrit frá 2026-12-27: gagnabanki.is skilaði engri Excel-skrá fyrir 'funds/MARKETS.FUNDS.LOANS.SECTOR.TABLE'"
+2026-12-29T09:12:22Z,AFRIT,ny_utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pensionloans/'"
