@@ -1,5 +1,5 @@
 time,level,what,msg
-2027-01-01T09:12:52Z,KEYRSLA,data_preparation.R,lokið
-2027-01-01T09:05:25Z,AFRIT,utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pension/MARKETS.PENSIONFUNDS.LOANS.SECTOR.TABLE'"
-2027-01-01T09:08:57Z,AFRIT,utlan_lanasjodir,"niðurhal mistókst, nota afrit frá 2026-12-27: gagnabanki.is skilaði engri Excel-skrá fyrir 'funds/MARKETS.FUNDS.LOANS.SECTOR.TABLE'"
-2027-01-01T09:12:26Z,AFRIT,ny_utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pensionloans/'"
+2027-01-02T09:12:45Z,KEYRSLA,data_preparation.R,lokið
+2027-01-02T09:05:10Z,AFRIT,utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pension/MARKETS.PENSIONFUNDS.LOANS.SECTOR.TABLE'"
+2027-01-02T09:08:44Z,AFRIT,utlan_lanasjodir,"niðurhal mistókst, nota afrit frá 2026-12-27: gagnabanki.is skilaði engri Excel-skrá fyrir 'funds/MARKETS.FUNDS.LOANS.SECTOR.TABLE'"
+2027-01-02T09:12:11Z,AFRIT,ny_utlan_lif,"niðurhal mistókst, nota afrit frá 2026-12-28: gagnabanki.is skilaði engri Excel-skrá fyrir 'pensionloans/'"
